@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:grix/data/models/session_model.dart';
 import 'package:grix/data/providers/im_service.dart';
 import 'package:grix/data/providers/oss_service.dart';
 import 'package:grix/modules/share_ingest/models/share_inbox_manifest.dart';
@@ -199,6 +200,36 @@ void main() {
     expect(imService.sendCount, 1);
     expect(imService.lastContent, contains('https://cdn.example/doc.pdf'));
     expect(imService.lastContent, isNot(contains('file://')));
+  });
+
+  test('sends to a group session through the session-id path', () async {
+    imService.sessions.add(
+      SessionModel(
+        sessionId: 'group-1',
+        title: 'Group One',
+        type: 'group',
+        updatedAt: 1,
+        lastMessageTime: 1,
+      ),
+    );
+    const manifest = ShareInboxManifest(
+      id: 'm-group',
+      createdAt: 0,
+      items: [ShareInboxItem(type: 'text', text: 'shared with group')],
+    );
+
+    final sender = ShareOutboundSender(
+      imService: imService,
+      ossService: ossService,
+    );
+    await sender.sendManifestToSession(
+      manifest: manifest,
+      sessionId: 'group-1',
+    );
+
+    expect(imService.sendCount, 1);
+    expect(imService.lastSessionId, 'group-1');
+    expect(imService.lastContent, 'shared with group');
   });
 
   test('upload failure does not send a message', () async {

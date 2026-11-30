@@ -59,7 +59,7 @@ class _ShareIngestPageState extends State<ShareIngestPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sessions = _sessionResolver.recentAgentSessions();
+    final sessions = _sessionResolver.recentShareTargets();
     final skipped = widget.manifest.skippedCount;
     return PopScope(
       onPopInvokedWithResult: (didPop, result) {
@@ -167,10 +167,15 @@ class _ShareIngestPageState extends State<ShareIngestPage> {
                         borderRadius: 10,
                       ),
                       title: Text(title),
-                      subtitle: Text('share_ingest_recent_agent_session'.tr),
+                      subtitle: Text(
+                        _sessionResolver.displaySubtitleKey(session).tr,
+                      ),
                       enabled: !_isSending,
-                      onTap: () =>
-                          _sendToExistingSession(session.sessionId, title),
+                      onTap: () => _sendToExistingSession(
+                        session.sessionId,
+                        title,
+                        type: session.type,
+                      ),
                     )),
                     const Divider(height: 1),
                   ],
@@ -294,7 +299,11 @@ class _ShareIngestPageState extends State<ShareIngestPage> {
     }
   }
 
-  Future<void> _sendToExistingSession(String sessionId, String title) async {
+  Future<void> _sendToExistingSession(
+    String sessionId,
+    String title, {
+    required String type,
+  }) async {
     if (_isSending || _sendInFlight) return;
     _sendInFlight = true;
     setState(() => _isSending = true);
@@ -310,7 +319,7 @@ class _ShareIngestPageState extends State<ShareIngestPage> {
       await ChatRouteNavigator.toChat(
         sessionId: sessionId,
         title: title,
-        type: 'private',
+        type: type,
       );
     } on ShareOutboundSendFailure catch (error) {
       if (mounted) {
