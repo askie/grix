@@ -303,6 +303,25 @@ class _FakeSessionService extends SessionService {
   }
 }
 
+/// Poll until [cond] is true. Prefer over fixed delays after debounce/Timer work.
+Future<void> _waitUntil(
+  bool Function() cond, {
+  Duration timeout = const Duration(seconds: 15),
+  Duration pollInterval = const Duration(milliseconds: 50),
+  String? description,
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!cond()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail(
+        'Timed out after ${timeout.inMilliseconds}ms'
+        '${description == null ? '' : ' waiting for: $description'}',
+      );
+    }
+    await Future<void>.delayed(pollInterval);
+  }
+}
+
 void main() {
   setUp(() {
     Get.reset();
@@ -2024,10 +2043,23 @@ void main() {
     );
     controller.onInit();
     controller.onReady();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    // 服务端线程页在 onReady 之后才落地，全量套件下定时器可能被拖后，
+    // 固定等待会让下面的搜索在分页补齐之前就跑，结果恒为空——按条件轮询。
+    await _waitUntil(
+      () => controller.allConversationSessions.any(
+        (session) => session.sessionId == 's-old-1',
+      ),
+      description: 'server thread page backfills s-old-1',
+    );
 
     controller.searchQuery.value = '发布流程';
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    // 搜索还有 200ms 去抖 + 本地库查询，同样按结果轮询而不是赌固定时长。
+    await _waitUntil(
+      () => controller.conversationSessions
+          .map((session) => session.sessionId)
+          .contains('s-old-1'),
+      description: 'search hits server-paged session',
+    );
 
     expect(
       controller.conversationSessions.map((session) => session.sessionId),
