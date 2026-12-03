@@ -23,6 +23,7 @@ import (
 	"github.com/askie/grix/backend/internal/toolcard"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"github.com/askie/grix/backend/internal/ws/threadmeta"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -39,6 +40,42 @@ const delegateAutoRateTTL = 350 * time.Millisecond
 const delegateVoiceRateTTL = 1 * time.Second
 
 var scheduleContentModeration = apiservice.ScheduleContentModeration
+
+// sendMsgTxRetryLimit is how many additional times the whole send_msg
+// transaction is replayed after PostgreSQL aborts it for a deadlock or a
+// serialization failure. One replay is enough for the rare lock-order race;
+// a persistent failure still reaches the client as a nack.
+const sendMsgTxRetryLimit = 1
+
+func isRetryableSendMsgTxError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "40P01" || pgErr.Code == "40001"
+	}
+	return false
+}
+
+func runSendMsgTransaction(fn func(tx *gorm.DB) error) error {
+	var err error
+	for attempt := 0; attempt <= sendMsgTxRetryLimit; attempt++ {
+		err = store.DB.Transaction(fn)
+		if err == nil || !isRetryableSendMsgTxError(err) {
+			return err
+		}
+		if attempt < sendMsgTxRetryLimit {
+			logger.L.Warnf(
+				"send_msg transaction retrying after retryable database error attempt=%d/%d: %v",
+				attempt+1,
+				sendMsgTxRetryLimit,
+				err,
+			)
+		}
+	}
+	return err
+}
 
 func sendMsgNack(
 	conn ConnInterface,
@@ -558,7 +595,16 @@ func HandleSendMsg(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 
 	// Keep DB writes for this message atomic:
 	// message row + session summary + sender/recipient inbox + recipient unread_count.
-	if err := store.DB.Transaction(func(tx *gorm.DB) error {
+	if err := runSendMsgTransaction(func(tx *gorm.DB) error {
+		// The closure may run more than once after a deadlock/serialization
+		// abort. Every value it appends to or assigns for the post-commit paths
+		// must start clean on each attempt.
+		recipientDeliveries = recipientDeliveries[:0]
+		concurrentReceipt = nil
+		isFirstHumanTextMessage = false
+		autoTitleChanged = false
+		senderInboxSeq = 0
+
 		if usePermanentReceipt {
 			row := model.SendMsgIdempotencyReceipt{
 				SessionID:    payload.SessionID,
@@ -647,14 +693,6 @@ func HandleSendMsg(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 			}()).Error; err != nil {
 			return err
 		}
-		if isFirstHumanTextMessage && autoTitle != "" {
-			var titleErr error
-			autoTitleChanged, titleErr = apiservice.SetSessionCustomTitleIfEmptyTx(tx, payload.SessionID, conn.GetUserID(), autoTitle, now)
-			if titleErr != nil {
-				return titleErr
-			}
-		}
-
 		var members []model.SessionMember
 		memberQuery := tx.Where("session_id = ? AND member_type = 1 AND member_id != ?", payload.SessionID, conn.GetUserID())
 		if len(validVisibleTo) > 0 {
@@ -676,6 +714,18 @@ func HandleSendMsg(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 		nextSeqByUser, err := inboxseq.AllocateNextBatchTx(ctx, tx, inboxUserIDs)
 		if err != nil {
 			return fmt.Errorf("allocate inbox_seq batch: %w", err)
+		}
+		// Auto title appends membership events, which lock user_sync_heads.
+		// It must run after inbox allocation: every other message writer locks
+		// inbox_seq first and sync heads second, so taking the sync heads before
+		// the inbox lock here would invert the order and deadlock with a
+		// concurrent send/edit in another session.
+		if isFirstHumanTextMessage && autoTitle != "" {
+			var titleErr error
+			autoTitleChanged, titleErr = apiservice.SetSessionCustomTitleIfEmptyTx(tx, payload.SessionID, conn.GetUserID(), autoTitle, now)
+			if titleErr != nil {
+				return titleErr
+			}
 		}
 		senderInboxSeq = nextSeqByUser[conn.GetUserID()]
 		if err := tx.Create(&model.UserInbox{
