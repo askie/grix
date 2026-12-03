@@ -867,7 +867,7 @@ void main() {
         final newClientMsgId = (await LocalDb.getPendingOutboundMessages())
             .single['local_seq']
             .toString();
-        expect(newClientMsgId, isNot('cid-retry-1'));
+        expect(newClientMsgId, 'cid-retry-1');
         final outbox = await (await LocalDb.database).query(
           'outbox',
           columns: ['command_id'],
@@ -955,7 +955,7 @@ void main() {
       expect(service.dispatchedQuotedMessageId, 'quoted-message');
       expect(service.dispatchedVisibleTo, ['member-a', 'member-b']);
       final firstRetryId = service.currentMessages.single.clientMsgId!;
-      expect(firstRetryId, isNot(oldClientMsgId));
+      expect(firstRetryId, oldClientMsgId);
       expect(await LocalDb.getMessageByLocalSeq(oldClientMsgId), isNull);
       expect((await db.query('outbox')).map((row) => row['command_id']), [
         firstRetryId,
@@ -978,7 +978,7 @@ void main() {
       expect(service.dispatchedMsgType, 7);
       expect(service.dispatchedVisibleTo, ['member-a', 'member-b']);
       final secondRetryId = service.currentMessages.single.clientMsgId!;
-      expect(secondRetryId, isNot(firstRetryId));
+      expect(secondRetryId, firstRetryId);
       expect((await db.query('outbox')).map((row) => row['command_id']), [
         secondRetryId,
       ]);
@@ -3610,7 +3610,7 @@ void main() {
       expect(service.currentMessages, hasLength(1));
       expect(service.currentMessages.single.status, 'sending');
       final retriedClientMsgId = service.currentMessages.single.clientMsgId;
-      expect(retriedClientMsgId, isNot(clientMsgId));
+      expect(retriedClientMsgId, clientMsgId);
       expect(
         await LocalDb.getMessageByLocalSeq(retriedClientMsgId!),
         isNotNull,

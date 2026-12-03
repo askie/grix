@@ -2350,8 +2350,11 @@ void main() {
         final newClientMsgId =
             retryPacket['payload']['client_msg_id']?.toString() ?? '';
         expect(newClientMsgId, isNotEmpty);
-        expect(newClientMsgId, isNot(oldClientMsgId));
-        expect(await LocalDb.getMessageByLocalSeq(oldClientMsgId!), isNull);
+        expect(newClientMsgId, oldClientMsgId);
+        expect(
+          (await LocalDb.getMessageByLocalSeq(oldClientMsgId!))?['status'],
+          'sending',
+        );
         expect(await _outboxRows(newClientMsgId), hasLength(1));
 
         downstream.add(
@@ -2365,18 +2368,20 @@ void main() {
             },
           }),
         );
-        await pumpEventQueue(times: 30);
+        await _eventually(() => service.lastInboxSeqCursorForTest == 41);
 
         final prefs = await SharedPreferences.getInstance();
         expect(
           service.lastInboxSeqCursorForTest,
-          0,
-          reason: 'an ACK for an unknown entity must leave the pull gap open',
+          41,
+          reason:
+              'reusing client_msg_id settles the late ACK onto the retried message',
         );
-        expect(prefs.getInt('inbox_seq_cursor_$userId') ?? 0, 0);
-        expect(await LocalDb.getMessageByMsgId(oldServerMsgId), isNull);
-        expect(await _outboxRows(newClientMsgId), hasLength(1));
-        expect(service.activeSendAckTimerCountForTest, 1);
+        expect(prefs.getInt('inbox_seq_cursor_$userId') ?? 0, 41);
+        final settled = await LocalDb.getMessageByMsgId(oldServerMsgId);
+        expect(settled?['status'], 'success');
+        expect(await _outboxRows(newClientMsgId), isEmpty);
+        expect(service.activeSendAckTimerCountForTest, 0);
 
         final pullCountBeforeRecovery = sink.packets
             .where((packet) => packet['cmd'] == 'pull_sync')
@@ -2393,7 +2398,7 @@ void main() {
         final recoveryPull = sink.packets.lastWhere(
           (packet) => packet['cmd'] == 'pull_sync',
         );
-        expect(recoveryPull['payload']['last_inbox_seq'], '0');
+        expect(recoveryPull['payload']['last_inbox_seq'], '41');
         downstream.add(
           jsonEncode({
             'cmd': 'pull_sync_resp',
@@ -2424,8 +2429,8 @@ void main() {
               ),
         );
         expect(await LocalDb.getMessageByMsgId(oldServerMsgId), isNotNull);
-        expect(await _outboxRows(newClientMsgId), hasLength(1));
-        expect(service.activeSendAckTimerCountForTest, 1);
+        expect(await _outboxRows(newClientMsgId), isEmpty);
+        expect(service.activeSendAckTimerCountForTest, 0);
 
         downstream.add(
           jsonEncode({
@@ -2472,7 +2477,7 @@ void main() {
         );
         await _eventually(() => service.lastInboxSeqCursorForTest == 43);
         expect(await LocalDb.getMessageByMsgId(oldServerMsgId), isNull);
-        expect(await _outboxRows(newClientMsgId), hasLength(1));
+        expect(await _outboxRows(newClientMsgId), isEmpty);
       } finally {
         service.disconnect();
         await downstream.close();
@@ -4526,14 +4531,17 @@ void main() {
         );
         final payload = Map<String, dynamic>.from(packet['payload'] as Map);
         final newClientMsgId = payload['client_msg_id'].toString();
-        expect(newClientMsgId, isNot(oldClientMsgId));
+        expect(newClientMsgId, oldClientMsgId);
         expect(payload['msg_type'], 7);
         expect(payload['extra'], {
           'mention_user_ids': [1002],
         });
         expect(payload['quoted_message_id'], 'max-attempt-quote');
         expect(payload['visible_to'], ['1002', '1003']);
-        expect(await LocalDb.getMessageByLocalSeq(oldClientMsgId), isNull);
+        expect(
+          (await LocalDb.getMessageByLocalSeq(oldClientMsgId))?['status'],
+          'sending',
+        );
         expect(await _outboxRows(newClientMsgId), hasLength(1));
 
         harness.downstream.add(
@@ -4848,6 +4856,53 @@ void main() {
       // Immediate outbox flush should not emit a duplicate send_msg.
       final pendingImmediate = await LocalDb.getPendingOutboxCommands();
       expect(pendingImmediate.any((c) => c.commandId == clientMsgId), isFalse);
+
+      await harness.close();
+    },
+  );
+
+  test(
+    '5001 send_nack marks message failed when no outbox entry exists',
+    () async {
+      final harness = await _V2Harness.resume();
+      const sid = 'nack-5001-no-outbox-session';
+      const clientMsgId = 'nack-5001-no-outbox-client-msg';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'type': 'group',
+        'title': 'Nack 5001 no outbox',
+        'updated_at': now,
+      });
+      final db = await LocalDb.database;
+      await db.insert('messages', {
+        'msg_id': 'temp_$clientMsgId',
+        'session_id': sid,
+        'sender_id': '1001',
+        'sender_type': 1,
+        'msg_type': 1,
+        'content': 'hello no outbox',
+        'extra': '{}',
+        'status': 'sending',
+        'local_seq': clientMsgId,
+        'created_at': now,
+      });
+
+      harness.downstream.add(
+        jsonEncode({
+          'cmd': 'send_nack',
+          'payload': {
+            'client_msg_id': clientMsgId,
+            'code': 5001,
+            'message': 'save message failed',
+          },
+        }),
+      );
+      await _eventuallyAsync(
+        () async =>
+            (await LocalDb.getMessageByLocalSeq(clientMsgId))?['status'] ==
+            'failed',
+      );
 
       await harness.close();
     },
