@@ -1060,6 +1060,40 @@ extension _ImServiceSyncV2 on ImService {
       expectedUserId: owner.userId,
     );
     if (!rejected || !_isConnectionOwnerCurrent(owner)) return;
+    if (command.commandKind == 'send_msg') {
+      final clientMsgId = command.commandId.trim();
+      if (clientMsgId.isNotEmpty) {
+        final local = await LocalDb.getMessageByLocalSeq(
+          clientMsgId,
+          expectedUserId: owner.userId,
+        );
+        if (!_isConnectionOwnerCurrent(owner)) return;
+        final dbStatus = local?['status']?.toString() ?? '';
+        final currentIndex = currentMessages.indexWhere(
+          (entry) => entry.clientMsgId == clientMsgId,
+        );
+        final memStatus =
+            currentIndex != -1 ? (currentMessages[currentIndex].status ?? '') : '';
+        final effectiveStatus = dbStatus.isNotEmpty ? dbStatus : memStatus;
+        if (effectiveStatus.startsWith('sending')) {
+          final isDelegate =
+              memStatus.contains('delegate') || dbStatus.contains('delegate');
+          final failedStatus = isDelegate ? 'failed_delegate' : 'failed';
+          await LocalDb.updateMessageStatusByLocalSeq(
+            clientMsgId,
+            failedStatus,
+            expectedUserId: owner.userId,
+          );
+          if (!_isConnectionOwnerCurrent(owner)) return;
+          if (currentIndex != -1) {
+            currentMessages[currentIndex] = currentMessages[currentIndex]
+                .copyWith(status: failedStatus);
+          }
+          _cancelSendAckTimer(clientMsgId);
+          CustomToast.show('chat_send_nack_save_failed'.tr);
+        }
+      }
+    }
     _clearRejectedOutboxOverrides(command);
     await _loadSessionsOwned(
       refreshFromServer: false,

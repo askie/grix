@@ -1490,16 +1490,16 @@ extension _ImServiceOutbound on ImService {
     required bool requireExistingCommand,
   }) async {
     if (!_isConnectionOwnerCurrent(owner)) return;
-    final newClientMsgId = const Uuid().v4();
+    final retryClientMsgId = oldClientMsgId;
     final retryMessage = failedMessage.copyWith(
-      msgId: 'temp_$newClientMsgId',
-      clientMsgId: newClientMsgId,
+      msgId: 'temp_$retryClientMsgId',
+      clientMsgId: retryClientMsgId,
       status: 'sending',
     );
-    final row = retryMessage.toJson()..['local_seq'] = newClientMsgId;
+    final row = retryMessage.toJson()..['local_seq'] = retryClientMsgId;
     final payload = <String, dynamic>{
       'session_id': retryMessage.sessionId,
-      'client_msg_id': newClientMsgId,
+      'client_msg_id': retryClientMsgId,
       'msg_type': retryMessage.msgType,
       'content': retryMessage.content,
       if ((retryMessage.quotedMessageId ?? '').isNotEmpty)
@@ -1513,7 +1513,7 @@ extension _ImServiceOutbound on ImService {
       persisted = await LocalDb.replaceLocalStubWithOutbox(
         oldClientMsgId: oldClientMsgId,
         message: row,
-        commandId: newClientMsgId,
+        commandId: retryClientMsgId,
         payload: payload,
         requireExistingCommand: requireExistingCommand,
         expectedUserId: owner.userId,
@@ -1535,10 +1535,10 @@ extension _ImServiceOutbound on ImService {
         rows: [row],
       ),
     );
-    _startSendAckTimer(newClientMsgId, isDelegate: false);
+    _startSendAckTimer(retryClientMsgId, isDelegate: false);
     dispatchSendMessagePacket(
       sessionId: retryMessage.sessionId,
-      clientMsgId: newClientMsgId,
+      clientMsgId: retryClientMsgId,
       content: retryMessage.content,
       extra: retryMessage.extra,
       quotedMessageId: retryMessage.quotedMessageId,

@@ -4674,4 +4674,182 @@ void main() {
       await harness.close();
     },
   );
+
+  test(
+    '5001 send_nack keeps sending status and settles to sent on next outbox retry',
+    () async {
+      final harness = await _V2Harness.resume();
+      const sid = 'nack-5001-session';
+      const clientMsgId = 'nack-5001-client-msg';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'type': 'group',
+        'title': 'Nack 5001',
+        'updated_at': now,
+      });
+      await LocalDb.insertLocalStubWithOutbox(
+        message: {
+          'msg_id': 'temp_$clientMsgId',
+          'session_id': sid,
+          'sender_id': '1001',
+          'sender_type': 1,
+          'msg_type': 1,
+          'content': 'hello transient',
+          'extra': <String, dynamic>{},
+          'status': 'sending',
+          'local_seq': clientMsgId,
+          'created_at': now,
+        },
+        commandId: clientMsgId,
+        commandKind: 'send_msg',
+        payload: {
+          'session_id': sid,
+          'client_msg_id': clientMsgId,
+          'msg_type': 1,
+          'content': 'hello transient',
+        },
+      );
+
+      harness.downstream.add(
+        jsonEncode({
+          'cmd': 'send_nack',
+          'payload': {
+            'client_msg_id': clientMsgId,
+            'code': 5001,
+            'message': 'save message failed',
+          },
+        }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final localAfterNack = await LocalDb.getMessageByLocalSeq(clientMsgId);
+      expect(localAfterNack?['status'], 'sending');
+      final pendingAfterNack = await LocalDb.getPendingOutboxCommands();
+      expect(pendingAfterNack.any((c) => c.commandId == clientMsgId), isTrue);
+
+      // Simulate next outbox retry succeeding and settling to sent.
+      await LocalDb.updateMessageStatusByLocalSeq(clientMsgId, 'sent');
+      await LocalDb.acknowledgeOutboxCommand(clientMsgId);
+      final localAfterAck = await LocalDb.getMessageByLocalSeq(clientMsgId);
+      expect(localAfterAck?['status'], 'sent');
+
+      await harness.close();
+    },
+  );
+
+  test(
+    '4003 send_nack marks message failed and removes outbox entry',
+    () async {
+      final harness = await _V2Harness.resume();
+      const sid = 'nack-4003-session';
+      const clientMsgId = 'nack-4003-client-msg';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'type': 'group',
+        'title': 'Nack 4003',
+        'updated_at': now,
+      });
+      await LocalDb.insertLocalStubWithOutbox(
+        message: {
+          'msg_id': 'temp_$clientMsgId',
+          'session_id': sid,
+          'sender_id': '1001',
+          'sender_type': 1,
+          'msg_type': 1,
+          'content': 'hello forbidden',
+          'extra': <String, dynamic>{},
+          'status': 'sending',
+          'local_seq': clientMsgId,
+          'created_at': now,
+        },
+        commandId: clientMsgId,
+        commandKind: 'send_msg',
+        payload: {
+          'session_id': sid,
+          'client_msg_id': clientMsgId,
+          'msg_type': 1,
+          'content': 'hello forbidden',
+        },
+      );
+
+      harness.downstream.add(
+        jsonEncode({
+          'cmd': 'send_nack',
+          'payload': {
+            'client_msg_id': clientMsgId,
+            'code': 4003,
+            'message': 'member is muted',
+          },
+        }),
+      );
+      await _eventuallyAsync(
+        () async =>
+            (await LocalDb.getMessageByLocalSeq(clientMsgId))?['status'] ==
+            'failed',
+      );
+
+      final pendingAfterNack = await LocalDb.getPendingOutboxCommands();
+      expect(pendingAfterNack.any((c) => c.commandId == clientMsgId), isFalse);
+
+      await harness.close();
+    },
+  );
+
+  test(
+    'manual retry reuses original client_msg_id without concurrent outbox resend',
+    () async {
+      final harness = await _V2Harness.resume();
+      final service = harness.service;
+      const sid = 'manual-retry-session';
+      const clientMsgId = 'manual-retry-client-msg';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'type': 'group',
+        'title': 'Manual retry',
+        'updated_at': now,
+      });
+      await LocalDb.insertLocalStubWithOutbox(
+        message: {
+          'msg_id': 'temp_$clientMsgId',
+          'session_id': sid,
+          'sender_id': '1001',
+          'sender_type': 1,
+          'msg_type': 1,
+          'content': 'retry me',
+          'extra': <String, dynamic>{},
+          'status': 'failed',
+          'local_seq': clientMsgId,
+          'created_at': now,
+        },
+        commandId: clientMsgId,
+        commandKind: 'send_msg',
+        payload: {
+          'session_id': sid,
+          'client_msg_id': clientMsgId,
+          'msg_type': 1,
+          'content': 'retry me',
+        },
+      );
+
+      harness.sink.packets.clear();
+      await service.retryMessage(clientMsgId);
+
+      final sendPackets = harness.sink.packets
+          .where((p) => p['cmd'] == 'send_msg')
+          .toList();
+      expect(sendPackets.length, 1);
+      expect(sendPackets.single['payload']['client_msg_id'], clientMsgId);
+      final localAfterRetry = await LocalDb.getMessageByLocalSeq(clientMsgId);
+      expect(localAfterRetry?['status'], 'sending');
+
+      // Immediate outbox flush should not emit a duplicate send_msg.
+      final pendingImmediate = await LocalDb.getPendingOutboxCommands();
+      expect(pendingImmediate.any((c) => c.commandId == clientMsgId), isFalse);
+
+      await harness.close();
+    },
+  );
 }
