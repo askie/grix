@@ -2904,6 +2904,26 @@ class ImService extends GetxService {
       );
       return;
     }
+    if (code >= 5000 && code < 6000) {
+      final db = await LocalDb.database;
+      final rows = await db.query(
+        'outbox',
+        columns: const ['command_id'],
+        where:
+            "command_id = ? AND command_kind = 'send_msg' AND state = 'pending'",
+        whereArgs: [clientMsgId],
+        limit: 1,
+      );
+      if (!_isConnectionOwnerCurrent(owner)) return;
+      if (rows.isNotEmpty) {
+        _cancelSendAckTimer(clientMsgId);
+        debugPrint(
+          '⏳ transient send_nack, keeping sending for outbox retry: '
+          'client_msg_id=$clientMsgId code=$code msg=$message',
+        );
+        return;
+      }
+    }
     final isDelegate =
         memStatus.contains('delegate') || dbStatus.contains('delegate');
     final failedStatus = isDelegate ? 'failed_delegate' : 'failed';
@@ -2911,6 +2931,10 @@ class ImService extends GetxService {
     await LocalDb.updateMessageStatusByLocalSeq(
       clientMsgId,
       failedStatus,
+      expectedUserId: owner.userId,
+    );
+    await LocalDb.acknowledgeOutboxCommand(
+      clientMsgId,
       expectedUserId: owner.userId,
     );
     if (!_isConnectionOwnerCurrent(owner)) return;

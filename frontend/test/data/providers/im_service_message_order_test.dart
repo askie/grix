@@ -867,7 +867,7 @@ void main() {
         final newClientMsgId = (await LocalDb.getPendingOutboundMessages())
             .single['local_seq']
             .toString();
-        expect(newClientMsgId, isNot('cid-retry-1'));
+        expect(newClientMsgId, 'cid-retry-1');
         final outbox = await (await LocalDb.database).query(
           'outbox',
           columns: ['command_id'],
@@ -955,8 +955,11 @@ void main() {
       expect(service.dispatchedQuotedMessageId, 'quoted-message');
       expect(service.dispatchedVisibleTo, ['member-a', 'member-b']);
       final firstRetryId = service.currentMessages.single.clientMsgId!;
-      expect(firstRetryId, isNot(oldClientMsgId));
-      expect(await LocalDb.getMessageByLocalSeq(oldClientMsgId), isNull);
+      expect(firstRetryId, oldClientMsgId);
+      expect(
+        (await LocalDb.getMessageByLocalSeq(oldClientMsgId))?['status'],
+        'sending',
+      );
       expect((await db.query('outbox')).map((row) => row['command_id']), [
         firstRetryId,
       ]);
@@ -966,7 +969,7 @@ void main() {
           'cmd': 'send_nack',
           'payload': {
             'client_msg_id': firstRetryId,
-            'code': 5001,
+            'code': 4003,
             'msg': 'retry rejected',
           },
         }),
@@ -978,7 +981,7 @@ void main() {
       expect(service.dispatchedMsgType, 7);
       expect(service.dispatchedVisibleTo, ['member-a', 'member-b']);
       final secondRetryId = service.currentMessages.single.clientMsgId!;
-      expect(secondRetryId, isNot(firstRetryId));
+      expect(secondRetryId, firstRetryId);
       expect((await db.query('outbox')).map((row) => row['command_id']), [
         secondRetryId,
       ]);
@@ -1262,12 +1265,18 @@ void main() {
       });
       expect(service.dispatchedQuotedMessageId, 'historical-quote');
       expect(service.dispatchedVisibleTo, ['member-a', 'member-b']);
-      expect(await LocalDb.getMessageByLocalSeq(oldClientMsgId), isNull);
+      expect(
+        (await LocalDb.getMessageByLocalSeq(oldClientMsgId))?['status'],
+        'sending',
+      );
       final pending = await LocalDb.getPendingOutboundMessages();
-      final outbox = await LocalDb.getPendingOutboxCommands();
+      final outbox = await (await LocalDb.database).query(
+        'outbox',
+        where: "state = 'pending'",
+      );
       expect(pending, hasLength(1));
       expect(outbox, hasLength(1));
-      expect(outbox.single.commandId, pending.single['local_seq']);
+      expect(outbox.single['command_id'], pending.single['local_seq']);
     },
   );
 
@@ -3610,7 +3619,7 @@ void main() {
       expect(service.currentMessages, hasLength(1));
       expect(service.currentMessages.single.status, 'sending');
       final retriedClientMsgId = service.currentMessages.single.clientMsgId;
-      expect(retriedClientMsgId, isNot(clientMsgId));
+      expect(retriedClientMsgId, clientMsgId);
       expect(
         await LocalDb.getMessageByLocalSeq(retriedClientMsgId!),
         isNotNull,
@@ -3879,7 +3888,7 @@ void main() {
           'cmd': 'send_nack',
           'payload': {
             'client_msg_id': 'cid-stale-nack-1',
-            'code': 5001,
+            'code': 4003,
             'msg': 'save message failed',
           },
         }),

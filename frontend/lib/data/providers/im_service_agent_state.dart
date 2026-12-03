@@ -15,6 +15,8 @@ extension _ImServiceAgentState on ImService {
         return 'chat_send_blocked_member_muted'.tr;
       case 'group is muted':
         return 'chat_send_blocked_all_members_muted'.tr;
+      case 'save message failed':
+        return 'chat_send_nack_save_failed'.tr;
       default:
         return message;
     }

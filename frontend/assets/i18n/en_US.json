@@ -1850,6 +1850,7 @@
   "chat_send_too_long": "Message is too long. Maximum @count characters.",
   "chat_send_too_fast": "Sending too fast. Please try again later.",
   "chat_send_nack_too_large": "The content is too long. Please shorten it and try again.",
+  "chat_send_nack_save_failed": "Failed to save message. Please try again.",
   "chat_send_nack_duplicate": "Please do not send the same content repeatedly.",
   "chat_send_nack_rejected": "The content was rejected. Please edit it and try again.",
   "chat_session_not_found": "The conversation does not exist or was deleted.",

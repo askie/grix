@@ -1342,7 +1342,7 @@ class LocalDbSyncRepository {
           'payload': jsonEncode(payload),
           'state': 'pending',
           'attempt_count': 0,
-          'next_attempt_at': 0,
+          'next_attempt_at': now + 2000,
           'created_at': now,
           'updated_at': now,
         });

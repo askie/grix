@@ -1850,6 +1850,7 @@
   "chat_send_too_long": "消息过长，最多支持 @count 个字符",
   "chat_send_too_fast": "发送过于频繁，请稍后再试",
   "chat_send_nack_too_large": "输入内容过长，请精简后再发送",
+  "chat_send_nack_save_failed": "消息保存失败，请稍后重试",
   "chat_send_nack_duplicate": "请勿重复发送相同内容",
   "chat_send_nack_rejected": "输入内容异常，请调整后再发送",
   "chat_session_not_found": "会话不存在或已被删除",
