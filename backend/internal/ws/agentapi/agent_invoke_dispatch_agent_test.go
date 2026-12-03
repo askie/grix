@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -321,7 +322,7 @@ func TestDispatchDispatchAgentBindingPath(t *testing.T) {
 
 	t.Run("binds then sends task", func(t *testing.T) {
 		var captured []SendMessageReq
-		var boundCwd, boundProvider string
+		var boundCwd, boundProvider, boundSessionID string
 		hooks := agentInvokeHooks{
 			sendMessage: func(req SendMessageReq) (*SendMessageResult, error) {
 				captured = append(captured, req)
@@ -330,6 +331,7 @@ func TestDispatchDispatchAgentBindingPath(t *testing.T) {
 			bindSession: func(agentID int64, sessionID, actorID, cwd, providerKey string) (*sessionBindResponse, error) {
 				boundCwd = cwd
 				boundProvider = providerKey
+				boundSessionID = sessionID
 				return &sessionBindResponse{ProviderKey: providerKey, Cwd: cwd, BindingID: "bind-1", WorkerStatus: "ready"}, nil
 			},
 		}
@@ -355,31 +357,78 @@ func TestDispatchDispatchAgentBindingPath(t *testing.T) {
 		if m["mode"] != "binding" {
 			t.Fatalf("expected mode=binding, got %v", m["mode"])
 		}
+		var resetCount int64
+		if err := store.DB.Model(&model.SessionHistoryReset{}).Where("session_id = ? AND user_id = ?", boundSessionID, ownerID).Count(&resetCount).Error; err != nil {
+			t.Fatalf("count history resets: %v", err)
+		}
+		if resetCount != 0 {
+			t.Fatalf("successful bind must not hide session %s", boundSessionID)
+		}
+		var binding model.AgentSessionBinding
+		if err := store.DB.Where("agent_id = ? AND session_id = ?", targetID, boundSessionID).First(&binding).Error; err != nil {
+			t.Fatalf("load successful binding: %v", err)
+		}
+		if binding.Status != "active" || binding.WorkerStatus != "ready" {
+			t.Fatalf("successful binding changed: %+v", binding)
+		}
 	})
 
-	t.Run("bind timeout returns error and does not send task", func(t *testing.T) {
-		var captured []SendMessageReq
-		hooks := agentInvokeHooks{
-			sendMessage: func(req SendMessageReq) (*SendMessageResult, error) {
-				captured = append(captured, req)
-				return &SendMessageResult{MsgID: 9002}, nil
-			},
-			bindSession: func(agentID int64, sessionID, actorID, cwd, providerKey string) (*sessionBindResponse, error) {
-				return nil, ErrSessionBindTimeout
-			},
-		}
-		_, code, _ := dispatchAgentInvokeWithHooks(actorID, ownerID, "dispatch_agent", map[string]interface{}{
-			"agent_id": strconv.FormatInt(targetID, 10),
-			"cwd":      "/work/proj2",
-			"task":     "别发出去",
-		}, hooks)
-		if code != 4290 {
-			t.Fatalf("code=%d want 4290", code)
-		}
-		if len(captured) != 0 {
-			t.Fatalf("task must not be sent on bind failure, got %d", len(captured))
-		}
-	})
+	for _, tc := range []struct {
+		name     string
+		bindErr  error
+		wantCode int
+	}{
+		{name: "bind failure hides created session and includes session id", bindErr: errors.New("mcp setup failed"), wantCode: 5001},
+		{name: "bind timeout hides created session and includes session id", bindErr: ErrSessionBindTimeout, wantCode: 4290},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var captured []SendMessageReq
+			var boundSessionID string
+			hooks := agentInvokeHooks{
+				sendMessage: func(req SendMessageReq) (*SendMessageResult, error) {
+					captured = append(captured, req)
+					return &SendMessageResult{MsgID: 9002}, nil
+				},
+				bindSession: func(agentID int64, sessionID, actorID, cwd, providerKey string) (*sessionBindResponse, error) {
+					boundSessionID = sessionID
+					return nil, tc.bindErr
+				},
+			}
+			_, code, msg := dispatchAgentInvokeWithHooks(actorID, ownerID, "dispatch_agent", map[string]interface{}{
+				"agent_id": strconv.FormatInt(targetID, 10),
+				"cwd":      "/work/proj2",
+				"task":     "别发出去",
+			}, hooks)
+			if code != tc.wantCode {
+				t.Fatalf("code=%d want %d", code, tc.wantCode)
+			}
+			if len(captured) != 0 {
+				t.Fatalf("task must not be sent on bind failure, got %d", len(captured))
+			}
+			assertDispatchBindingFailureCleanup(t, ownerID, targetID, boundSessionID, msg)
+		})
+	}
+}
+
+func assertDispatchBindingFailureCleanup(t *testing.T, ownerID, targetID int64, sessionID, msg string) {
+	t.Helper()
+	if sessionID == "" {
+		t.Fatal("bindSession did not receive the created session id")
+	}
+	if !strings.Contains(msg, "session_id="+sessionID) {
+		t.Fatalf("error %q does not contain session_id=%s", msg, sessionID)
+	}
+	var reset model.SessionHistoryReset
+	if err := store.DB.Where("session_id = ? AND user_id = ?", sessionID, ownerID).First(&reset).Error; err != nil {
+		t.Fatalf("created session was not hidden: %v", err)
+	}
+	var binding model.AgentSessionBinding
+	if err := store.DB.Where("agent_id = ? AND session_id = ?", targetID, sessionID).First(&binding).Error; err != nil {
+		t.Fatalf("load failed binding: %v", err)
+	}
+	if binding.Status != "failed" || binding.WorkerStatus != "failed" {
+		t.Fatalf("binding is not terminal: %+v", binding)
+	}
 }
 
 // TestDispatchDispatchAgentAlwaysNewSessionWithTitle 验证两点：
