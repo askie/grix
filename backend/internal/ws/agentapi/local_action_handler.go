@@ -3311,11 +3311,9 @@ var (
 	ErrSessionBindAgentOffline = errors.New("agent not connected")
 	ErrSessionBindNotSupported = errors.New("agent does not support session bind")
 	ErrSessionBindTimeout      = errors.New("agent did not respond in time")
-	// sessionBindActionTimeout covers a cold adapter slot start (connector
-	// ensureSlotStarted waits up to 60s) plus the actual cwd bind. 15s was
-	// too short: dispatch_agent already created the session, then timed out
-	// and left an empty chat; a retry created another one.
-	sessionBindActionTimeout = 60 * time.Second
+	// sessionBindActionTimeout covers a cold adapter start plus the 120s
+	// OpenCode MCP setup budget and the subsequent session bind.
+	sessionBindActionTimeout = 150 * time.Second
 )
 
 func (m *Manager) handleSessionBindPendingResult(pending *pendingLocalAction, payload protocol.LocalActionResultPayload) {

@@ -156,13 +156,11 @@ func dispatchAgentViaBinding(ownerID, callerAgentID, targetAgentID int64, client
 
 	bindResp, err := hooks.bindSession(targetAgentID, sessionID, strconv.FormatInt(ownerID, 10), cwd, providerKey)
 	if err != nil {
-		status := "failed"
 		code := 5001
 		switch {
 		case errors.Is(err, ErrSessionBindAgentOffline), errors.Is(err, ErrSessionBindNotSupported):
 			code = 4002
 		case errors.Is(err, ErrSessionBindTimeout):
-			status = "pending"
 			code = 4290
 		}
 		_ = toolstore.UpsertBinding(ctx, toolstore.BindingRecord{
@@ -170,11 +168,16 @@ func dispatchAgentViaBinding(ownerID, callerAgentID, targetAgentID int64, client
 			SessionID:    sessionID,
 			ProviderKey:  providerKey,
 			Cwd:          cwd,
-			Status:       status,
-			WorkerStatus: status,
+			Status:       "failed",
+			WorkerStatus: "failed",
 			Meta:         map[string]any{"error": err.Error()},
 		})
-		return nil, code, "目录绑定失败: " + err.Error()
+		_, _, cleanupErr := service.SessionResetHistory(ownerID, sessionID, 0, "dispatch-bind-cleanup:"+sessionID)
+		msg := fmt.Sprintf("目录绑定失败: session_id=%s: %v", sessionID, err)
+		if cleanupErr != nil {
+			msg += fmt.Sprintf("; 会话清理失败: %v", cleanupErr)
+		}
+		return nil, code, msg
 	}
 
 	finalProviderKey := firstNonEmptyString(bindResp.ProviderKey, providerKey)
