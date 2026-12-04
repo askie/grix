@@ -97,15 +97,18 @@ void main() {
       expect(DeviceIdentity.regeneratedSecureIdentityThisProcess, isFalse);
     });
 
-    test('generates a new id and flags it when both stores are empty', () async {
-      final generated = await DeviceIdentity.resolveDeviceId();
+    test(
+      'generates a new id and flags it when both stores are empty',
+      () async {
+        final generated = await DeviceIdentity.resolveDeviceId();
 
-      expect(generated, isNotEmpty);
-      expect(secure.value, generated);
-      expect(legacy.value, generated);
-      expect(DeviceIdentity.regeneratedSecureIdentityThisProcess, isTrue);
-      expect(await DeviceIdentity.resolveDeviceId(), generated);
-    });
+        expect(generated, isNotEmpty);
+        expect(secure.value, generated);
+        expect(legacy.value, generated);
+        expect(DeviceIdentity.regeneratedSecureIdentityThisProcess, isTrue);
+        expect(await DeviceIdentity.resolveDeviceId(), generated);
+      },
+    );
 
     test('platforms without secure storage keep the old behavior', () async {
       DeviceIdentityStore.debugOverride = DeviceIdentityStore(legacy: legacy);

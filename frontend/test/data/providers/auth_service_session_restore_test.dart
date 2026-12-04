@@ -100,30 +100,36 @@ void main() {
       DeviceIdentity.debugResetRegeneratedFlag();
     });
 
-    test('init clears stored auth when the device id had to be regenerated', () async {
-      // 重装后 SharedPreferences 和安全存储里都没有 device_id，但 token 还在：
-      // 这枚 token 绑定的是旧设备，带着它去连只会被服务端按设备会话拒绝。
-      service.refreshStatus = TokenRefreshStatus.ready;
+    test(
+      'init clears stored auth when the device id had to be regenerated',
+      () async {
+        // 重装后 SharedPreferences 和安全存储里都没有 device_id，但 token 还在：
+        // 这枚 token 绑定的是旧设备，带着它去连只会被服务端按设备会话拒绝。
+        service.refreshStatus = TokenRefreshStatus.ready;
 
-      await service.init();
+        await service.init();
 
-      final prefs = await SharedPreferences.getInstance();
-      expect(service.isLoggedIn, isFalse);
-      expect(service.token, isNull);
-      expect(prefs.getString('access_token'), isNull);
-      expect(secure.value, isNotNull, reason: '新 device_id 已落进安全存储');
-    });
+        final prefs = await SharedPreferences.getInstance();
+        expect(service.isLoggedIn, isFalse);
+        expect(service.token, isNull);
+        expect(prefs.getString('access_token'), isNull);
+        expect(secure.value, isNotNull, reason: '新 device_id 已落进安全存储');
+      },
+    );
 
-    test('init keeps stored auth when the device id survives in secure storage', () async {
-      secure.value = 'ios_kept-device';
-      service.refreshStatus = TokenRefreshStatus.ready;
+    test(
+      'init keeps stored auth when the device id survives in secure storage',
+      () async {
+        secure.value = 'ios_kept-device';
+        service.refreshStatus = TokenRefreshStatus.ready;
 
-      await service.init();
+        await service.init();
 
-      expect(service.isLoggedIn, isTrue);
-      expect(service.token, 'stored_access');
-      expect(legacy.value, 'ios_kept-device');
-    });
+        expect(service.isLoggedIn, isTrue);
+        expect(service.token, 'stored_access');
+        expect(legacy.value, 'ios_kept-device');
+      },
+    );
 
     test('init migrates a legacy device id and keeps stored auth', () async {
       legacy.value = 'ios_legacy-device';
