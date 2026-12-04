@@ -200,6 +200,17 @@ mixin _AuthServiceLifecycle on _AuthServiceContract {
         await LocalDb.setActiveUser(userId);
         debugPrint('✅ Loaded stored auth: userId=$userId');
 
+        // 本地 token 还在、device_id 却丢了只能新生成：这枚 token 绑定的是旧
+        // device_id，带去鉴权会被服务端按设备会话拒绝。直接作废本地会话回登录页。
+        await DeviceIdentity.resolveDeviceId();
+        if (DeviceIdentity.regeneratedSecureIdentityThisProcess) {
+          debugPrint(
+            '⚠️ Device identity regenerated with a stored session, clearing',
+          );
+          await logout(notifyServer: false);
+          return;
+        }
+
         if (_isAccessTokenExpiredOrUnknown()) {
           final refreshStatus = await ensureTokenFreshStatus(force: true);
           switch (refreshStatus) {

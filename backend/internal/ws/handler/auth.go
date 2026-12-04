@@ -25,18 +25,24 @@ func HandleAuth(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 		return
 	}
 
+	deviceID := strings.TrimSpace(payload.DeviceID)
+	platform := strings.TrimSpace(payload.Platform)
+	failure := authFailureContext{deviceID: deviceID, platform: platform}
+
 	claims, err := jwtpkg.ValidateAccessToken(payload.Token)
 	if err != nil {
-		sendAuthFailure(conn, pkt.Seq, "凭证已失效，请重新登录")
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "凭证已失效，请重新登录", "invalid_access_token: "+err.Error(), failure)
 		return
 	}
+	failure.userID = claims.UserID
+	failure.sid = strings.TrimSpace(claims.SessionID)
 	if security.IsAccessTokenRevoked(claims.ID) {
-		sendAuthFailure(conn, pkt.Seq, "凭证已失效，请重新登录")
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "凭证已失效，请重新登录", "access_token_revoked", failure)
 		return
 	}
 	if err := security.EnsureUserActive(claims.UserID); err != nil {
 		if errors.Is(err, security.ErrUserDisabled) || errors.Is(err, security.ErrUserNotFound) {
-			sendAuthFailure(conn, pkt.Seq, "用户已被禁用")
+			sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "用户已被禁用", "user_inactive: "+err.Error(), failure)
 			return
 		}
 		// 存储层故障。账号本身没问题，不能报成"被禁用"——那会让客户端清掉会话。
@@ -45,43 +51,31 @@ func HandleAuth(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 		return
 	}
 	if security.IsLoginSessionRevoked(claims.UserID, claims.SessionID) {
-		sendAuthFailure(conn, pkt.Seq, "凭证已失效，请重新登录")
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "凭证已失效，请重新登录", "login_session_revoked", failure)
 		return
 	}
 
-	deviceID := strings.TrimSpace(payload.DeviceID)
-	platform := strings.TrimSpace(payload.Platform)
 	if deviceID == "" || platform == "" {
-		sendAuthFailure(conn, pkt.Seq, "用户身份不匹配")
+		// 缺设备身份：刷新 token 修不好（刷新接口不校验设备），用独立的码让客户端回登录页。
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeDeviceSessionMismatch, "用户身份不匹配", "device_identity_missing", failure)
 		return
 	}
 
-	sid := strings.TrimSpace(claims.SessionID)
+	sid := failure.sid
 	if sid == "" {
-		sendAuthFailure(conn, pkt.Seq, "凭证已失效，请重新登录")
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "凭证已失效，请重新登录", "session_id_missing", failure)
 		return
 	}
 	if err := service.EnsureLoginDeviceSessionReady(claims.UserID, sid, deviceID, platform); err != nil {
-		msg := ""
-		switch {
-		case errors.Is(err, service.ErrLoginDeviceSessionNotFound):
-			msg = "凭证已失效，请重新登录"
-		case errors.Is(err, service.ErrLoginDeviceSessionMismatch):
-			msg = "用户身份不匹配"
-		case errors.Is(err, service.ErrLoginDeviceSessionIDRequired),
-			errors.Is(err, service.ErrLoginDeviceSessionDeviceIDMiss),
-			errors.Is(err, service.ErrLoginDeviceSessionPlatformMiss):
-			msg = "用户身份不匹配"
-		}
-		if msg == "" {
+		code, msg, ok := loginDeviceSessionFailure(err)
+		if !ok {
 			// 剩下的都是存储层故障。旧实现在这里兜底成"鉴权失败"，客户端无从分辨，
 			// 数据库抖一下就会把在线用户当成凭证失效处理。
 			logger.L.Warnf("login device session check failed user=%d sid=%s device=%s err=%v", claims.UserID, sid, deviceID, err)
 			sendAuthRetryable(conn, pkt.Seq)
 			return
 		}
-		logger.L.Warnf("login device session mismatch user=%d sid=%s device=%s err=%v", claims.UserID, sid, deviceID, err)
-		sendAuthFailure(conn, pkt.Seq, msg)
+		sendAuthFailure(conn, pkt.Seq, code, msg, "login_device_session: "+err.Error(), failure)
 		return
 	}
 	if err := service.TouchLoginDeviceSession(claims.UserID, sid); err != nil {
@@ -90,7 +84,7 @@ func HandleAuth(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 
 	activeSync, capabilities := negotiateSyncProtocol(payload.Capabilities)
 	if selectable, ok := conn.(interface{ SetSyncMode(string) bool }); ok && !selectable.SetSyncMode(activeSync) {
-		sendAuthFailure(conn, pkt.Seq, "同步协议协商失败")
+		sendAuthFailure(conn, pkt.Seq, protocol.AuthCodeFatal, "同步协议协商失败", "sync_mode_rejected: "+activeSync, failure)
 		return
 	}
 	conn.SetAuth(claims.UserID, sid, deviceID, platform)
@@ -129,10 +123,42 @@ func negotiateSyncProtocol(clientCapabilities []string) (string, []string) {
 	return "v1", serverCapabilities
 }
 
+// loginDeviceSessionFailure 把设备会话校验的终态错误映射成 auth_ack 的 code 和文案。
+// ok=false 表示不是终态错误（存储层故障），调用方应回可重试码。
+//
+// 会话绑定的设备和上报的不一致、或缺设备身份，刷新 token 都修不好（RefreshToken 不校验
+// 设备），所以单独用 AuthCodeDeviceSessionMismatch，客户端据此直接回登录页，
+// 不再走「刷新 → 重连 → 再失败」的死循环。
+func loginDeviceSessionFailure(err error) (code int, msg string, ok bool) {
+	switch {
+	case errors.Is(err, service.ErrLoginDeviceSessionNotFound):
+		return protocol.AuthCodeFatal, "凭证已失效，请重新登录", true
+	case errors.Is(err, service.ErrLoginDeviceSessionMismatch),
+		errors.Is(err, service.ErrLoginDeviceSessionIDRequired),
+		errors.Is(err, service.ErrLoginDeviceSessionDeviceIDMiss),
+		errors.Is(err, service.ErrLoginDeviceSessionPlatformMiss):
+		return protocol.AuthCodeDeviceSessionMismatch, "用户身份不匹配", true
+	}
+	return 0, "", false
+}
+
+// authFailureContext 是鉴权失败日志里的身份字段。绝不放 token。
+type authFailureContext struct {
+	userID   int64
+	sid      string
+	deviceID string
+	platform string
+}
+
 // sendAuthFailure 终态失败：凭证或账号本身的问题，重连不可能自愈。
-func sendAuthFailure(conn ConnInterface, seq int64, msg string) {
+// 每次都打一条 warn，线上排查「一直连接中」这类问题时能看到是哪一步、为什么被拒。
+func sendAuthFailure(conn ConnInterface, seq int64, code int, msg, reason string, failure authFailureContext) {
+	logger.L.Warnf(
+		"ws auth rejected code=%d reason=%s user=%d sid=%s device=%s platform=%s",
+		code, reason, failure.userID, failure.sid, failure.deviceID, failure.platform,
+	)
 	conn.SendPayload(protocol.CmdAuthAck, seq, protocol.AuthAckPayload{
-		Code: protocol.AuthCodeFatal,
+		Code: code,
 		Msg:  msg,
 	})
 }

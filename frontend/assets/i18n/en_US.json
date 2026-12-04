@@ -384,6 +384,7 @@
   "connection_connecting": "Connecting to server...",
   "connection_authenticating": "Authenticating session...",
   "connection_disconnected": "Network unavailable. Waiting to reconnect...",
+  "connection_device_session_invalid": "Your sign-in no longer matches this device. Please sign in again.",
   "sync_bootstrap_failed": "Sync failed. Some features are limited. Tap to retry.",
   "chat_empty": "Start a conversation",
   "chat_empty_hint": "Send a message to begin",

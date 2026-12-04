@@ -591,6 +591,10 @@ class ImService extends GetxService {
   bool _isConnecting = false;
   int _connectEpoch = 0;
   int _reconnectAttempts = 0;
+
+  /// 本轮连接周期里「auth_ack 10001 → 刷新 token 成功 → 重连」已经走了几次。
+  /// 鉴权成功或切换账号时清零。
+  int _wsCredentialRefreshStreak = 0;
   int _lastPongAtMs = 0;
   int? _lastHeartbeatTickAtMs;
 
@@ -606,6 +610,16 @@ class ImService extends GetxService {
   /// 它把"我坏了"和"你的凭证失效了"分开，客户端不必再去猜文案。
   /// 与后端 `ws/protocol.AuthCodeRetryable` 对应。
   static const int authCodeRetryable = 10003;
+
+  /// auth_ack 的设备会话不一致码：登录会话绑定的设备和本机上报的 device_id
+  /// 对不上（或缺设备身份）。刷新 token 修不好（刷新接口不校验设备），只能清会话
+  /// 回登录页重新登录。与后端 `ws/protocol.AuthCodeDeviceSessionMismatch` 对应。
+  static const int authCodeDeviceSessionMismatch = 10004;
+
+  /// 兜底：auth_ack 10001 后刷新 token 成功、重连又是 10001，连续这么多次就
+  /// 判定会话已不可用（老后端遇到设备不一致仍回 10001），回登录页而不是无限重连。
+  /// 一次性的 access token 过期只会走一轮「10001 → 刷新 → 鉴权成功」，碰不到它。
+  static const int _wsCredentialRefreshLoopLimit = 2;
   static const Duration _baseReconnectDelay = Duration(seconds: 1);
   static const Duration _maxReconnectDelay = Duration(seconds: 30);
 
@@ -2620,6 +2634,9 @@ class ImService extends GetxService {
 
   @visibleForTesting
   int get reconnectAttemptsForTest => _reconnectAttempts;
+
+  @visibleForTesting
+  int get wsCredentialRefreshStreakForTest => _wsCredentialRefreshStreak;
 
   @visibleForTesting
   bool get isSuspendedForAppBackgroundForTest => _isSuspendedForAppBackground;

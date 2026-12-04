@@ -383,6 +383,7 @@
   "connection_connecting": "サーバーに接続中...",
   "connection_authenticating": "セッションを認証中...",
   "connection_disconnected": "ネットワーク利用不可。再接続を待機中...",
+  "connection_device_session_invalid": "ログイン状態がこの端末と一致しません。再ログインしてください",
   "sync_bootstrap_failed": "同期に失敗しました。一部の機能が制限されています。タップして再試行してください。",
   "chat_empty": "会話を始めましょう",
   "chat_empty_hint": "メッセージを送信して開始",

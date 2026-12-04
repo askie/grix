@@ -383,6 +383,7 @@
   "connection_connecting": "Conectando ao servidor...",
   "connection_authenticating": "Autenticando sessão...",
   "connection_disconnected": "Rede indisponível. Aguardando reconexão...",
+  "connection_device_session_invalid": "Seu login não corresponde mais a este dispositivo. Faça login novamente.",
   "sync_bootstrap_failed": "Falha na sincronização. Alguns recursos estão limitados. Toque para tentar novamente.",
   "chat_empty": "Iniciar uma conversa",
   "chat_empty_hint": "Envie uma mensagem para começar",
