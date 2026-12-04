@@ -945,11 +945,14 @@ void main() {
     // 本用例锁住的是：无论文案说什么，只要凭证还刷得动，就不该把用户踢走。
     // 客户端不再拿文案当判据——那正是这次要根除的东西。
     authService.refreshStatus = TokenRefreshStatus.ready;
-    final service = ImService();
-    addTearDown(service.onClose);
 
+    // 每条文案用一个新连接周期：同一周期里连续刷新后仍被拒会触发
+    // 「刷新后仍 10001」兜底（见下方用例），那不是本用例要测的东西。
     for (final msg in ['鉴权失败', '用户已被禁用', '凭证已失效，请重新登录', '用户身份不匹配']) {
+      final service = ImService();
+      addTearDown(service.onClose);
       await rejectAuth(service, 10001, msg);
+      expect(service.connectionStage, ImConnectionStage.reconnecting);
     }
 
     expect(
@@ -957,6 +960,69 @@ void main() {
       0,
       reason: '凭证刷得动却把用户踢回登录页 = 拿文案当判据的老毛病',
     );
+  });
+
+  test('auth_ack device session mismatch goes to login without refresh', () async {
+    // 10004：会话绑定的是别的 device_id。刷新接口不校验设备，刷了也没用，
+    // 旧实现会「刷新 → 重连 → 再被拒」无限循环，界面一直“连接中”。
+    authService.refreshStatus = TokenRefreshStatus.ready;
+    final service = ImService();
+    addTearDown(service.onClose);
+
+    await rejectAuth(
+      service,
+      ImService.authCodeDeviceSessionMismatch,
+      '用户身份不匹配',
+    );
+
+    expect(authService.refreshCalls, 0, reason: '设备会话不一致不该去刷凭证');
+    expect(authService.unauthorizedCalls, 1);
+    expect(service.connectionStage, ImConnectionStage.authFailed);
+    expect(service.hasReconnectTimerForTest, isFalse);
+  });
+
+  test('repeated 10001 after successful refresh falls back to login', () async {
+    // 老后端遇到设备会话不一致仍回 10001。刷新成功、换新凭证重连又被拒，
+    // 说明问题不在 access token 过期，不能无限刷下去。
+    authService.refreshStatus = TokenRefreshStatus.ready;
+    final service = ImService();
+    addTearDown(service.onClose);
+
+    await rejectAuth(service, 10001, '用户身份不匹配');
+    expect(authService.unauthorizedCalls, 0);
     expect(service.connectionStage, ImConnectionStage.reconnecting);
+
+    await rejectAuth(service, 10001, '用户身份不匹配');
+    expect(authService.unauthorizedCalls, 0);
+    expect(authService.refreshCalls, 2);
+
+    await rejectAuth(service, 10001, '用户身份不匹配');
+    expect(authService.refreshCalls, 2, reason: '已判定刷新无效，不再刷');
+    expect(authService.unauthorizedCalls, 1);
+    expect(service.connectionStage, ImConnectionStage.authFailed);
+    expect(service.hasReconnectTimerForTest, isFalse);
+  });
+
+  test('one-off token expiry followed by auth success resets the fallback', () async {
+    // 正常的 access token 过期：10001 → 刷新 → 鉴权成功。之后再碰到一次过期，
+    // 仍应刷新重连，而不是被前一次的计数误判成死循环。
+    authService.refreshStatus = TokenRefreshStatus.ready;
+    final service = ImService();
+    addTearDown(service.onClose);
+
+    for (var round = 0; round < 3; round++) {
+      await rejectAuth(service, 10001, '凭证已失效，请重新登录');
+      expect(service.wsCredentialRefreshStreakForTest, 1);
+      await service.handleDownstreamForTest(
+        jsonEncode({
+          'cmd': 'auth_ack',
+          'payload': {'code': 0, 'user_id': '1001'},
+        }),
+      );
+      expect(service.wsCredentialRefreshStreakForTest, 0);
+    }
+
+    expect(authService.refreshCalls, 3);
+    expect(authService.unauthorizedCalls, 0);
   });
 }

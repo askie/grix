@@ -611,6 +611,14 @@ extension _ImServiceConnection on ImService {
     final owner = _captureConnectionOwner();
     bool isCurrent() => _isConnectionOwnerCurrent(owner);
     final expectedAccessToken = authService.token;
+    if (!reAuth &&
+        _wsCredentialRefreshStreak >= ImService._wsCredentialRefreshLoopLimit) {
+      // 刷新 token 已经成功过，换了新凭证重连仍被拒：问题不在 access token
+      // 过期（老后端把设备会话不一致也报成 10001）。再刷下去只会无限循环，
+      // 还会把刷新接口打到 429。
+      _handleWsSessionUnrecoverable(reason: 'auth_failed_after_token_refresh');
+      return;
+    }
     final refreshStatus = await authService.ensureTokenFreshStatus(force: true);
     if (!isCurrent()) return;
     switch (refreshStatus) {
@@ -618,6 +626,7 @@ extension _ImServiceConnection on ImService {
         if (reAuth) {
           _reAuthWithLatestTokenImpl();
         } else {
+          _wsCredentialRefreshStreak++;
           debugPrint('🔁 Token refreshed after auth failure, reconnecting...');
           _allowReconnect = true;
           _handleDisconnect(finalStage: ImConnectionStage.reconnecting);
@@ -635,6 +644,18 @@ extension _ImServiceConnection on ImService {
         _handleDisconnect(finalStage: ImConnectionStage.reconnecting);
         return;
     }
+  }
+
+  /// 本地会话已无法通过刷新或重连恢复（设备会话不一致等）：停止重连、
+  /// 标记 authFailed，提示用户后清会话回登录页。
+  void _handleWsSessionUnrecoverable({required String reason}) {
+    debugPrint('❌ WS session unrecoverable ($reason), back to login');
+    _wsCredentialRefreshStreak = 0;
+    _allowReconnect = false;
+    disconnect(stage: ImConnectionStage.authFailed);
+    CustomToast.show('connection_device_session_invalid'.tr);
+    final authService = Get.find<AuthService>();
+    authService.handleUnauthorized(expectedAccessToken: authService.token);
   }
 
   bool _shouldPreserveLoginOnKick(String reason) {

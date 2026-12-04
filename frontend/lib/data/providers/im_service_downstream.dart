@@ -436,6 +436,7 @@ extension _ImServiceDownstream on ImService {
           final code = payload['code'];
           if (code == 0) {
             _resetSendAckTimeoutStreak();
+            _wsCredentialRefreshStreak = 0;
             _isAuthenticated.value = true;
             _reconnectAttempts = 0;
             _setConnectionStage(ImConnectionStage.connected);
@@ -457,6 +458,9 @@ extension _ImServiceDownstream on ImService {
               debugPrint('⚠️ Server temporarily unavailable, keep session');
               _allowReconnect = true;
               _handleDisconnect(finalStage: ImConnectionStage.reconnecting);
+            } else if (code == ImService.authCodeDeviceSessionMismatch) {
+              // 登录会话绑定的是别的设备身份。刷新 token 修不好，直接回登录页。
+              _handleWsSessionUnrecoverable(reason: 'device_session_mismatch');
             } else {
               // 凭证或账号的问题。交给凭证刷新裁决：刷得动说明只是 access token
               // 过期，换新的重连即可；服务端明确判定凭证无效，才清会话回登录页。

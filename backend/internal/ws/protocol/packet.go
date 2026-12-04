@@ -246,14 +246,19 @@ type AckPolicyPayload struct {
 // 数据库抖动里被集体踢下线。
 const (
 	AuthCodeOK = 0
-	// AuthCodeFatal 凭证或账号本身的问题（失效、被禁用、设备会话不匹配）。
-	// 重连不可能自愈，客户端应清会话回登录页。
+	// AuthCodeFatal 凭证或账号本身的问题（失效、被禁用）。
+	// 客户端可先刷新凭证再重连；刷新失败才清会话回登录页。
 	AuthCodeFatal = 10001
 	// ReAuthCodeFatal 同上，re_auth 通道的终态码。
 	ReAuthCodeFatal = 10002
 	// AuthCodeRetryable 服务端自己暂时不可用（存储层故障等），凭证没有问题。
 	// 客户端应保留会话、继续退避重连，等服务端恢复后自愈。
 	AuthCodeRetryable = 10003
+	// AuthCodeDeviceSessionMismatch 登录会话绑定的设备和本次上报的不一致，或缺
+	// device_id / platform。刷新 token 修不好（刷新接口不校验设备），客户端应直接
+	// 清会话回登录页。只用于 auth_ack；不认识它的老客户端会落到通用非 0 分支，
+	// 行为与收到 10001 时相同。
+	AuthCodeDeviceSessionMismatch = 10004
 )
 
 type AuthAckPayload struct {

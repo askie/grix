@@ -383,6 +383,7 @@
   "connection_connecting": "جارٍ الاتصال بالخادم...",
   "connection_authenticating": "جارٍ مصادقة الجلسة...",
   "connection_disconnected": "الشبكة غير متاحة. في انتظار إعادة الاتصال...",
+  "connection_device_session_invalid": "تسجيل الدخول لم يعد مطابقًا لهذا الجهاز. يرجى تسجيل الدخول مجددًا.",
   "sync_bootstrap_failed": "فشلت المزامنة. بعض الميزات محدودة. اضغط لإعادة المحاولة.",
   "chat_empty": "ابدأ محادثة",
   "chat_empty_hint": "أرسل رسالة للبدء",

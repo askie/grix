@@ -326,8 +326,9 @@ func TestHandleAuth(t *testing.T) {
 		if !ok {
 			t.Fatal("expected AuthAckPayload")
 		}
-		if resp.Code != 10001 {
-			t.Errorf("expected error code 10001, got %d", resp.Code)
+		// 设备会话不一致刷新 token 也修不好，必须用独立的码，不能和 10001 混用。
+		if resp.Code != protocol.AuthCodeDeviceSessionMismatch {
+			t.Errorf("expected error code %d, got %d", protocol.AuthCodeDeviceSessionMismatch, resp.Code)
 		}
 		if resp.Msg != "用户身份不匹配" {
 			t.Errorf("expected device-mismatch message, got %q", resp.Msg)

@@ -1,7 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grix/data/providers/auth_service.dart';
+import 'package:grix/shared/utils/device_identity.dart';
+import 'package:grix/shared/utils/device_identity_store.dart';
 import 'package:get/get.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _MemoryBackend implements DeviceIdentityBackend {
+  String? value;
+
+  @override
+  Future<String?> read() async => value;
+
+  @override
+  Future<void> write(String next) async {
+    value = next;
+  }
+}
 
 class _FakeAuthService extends AuthService {
   TokenRefreshStatus refreshStatus = TokenRefreshStatus.ready;
@@ -65,6 +79,61 @@ void main() {
     expect(service.token, 'stored_access');
     expect(prefs.getString('access_token'), 'stored_access');
     expect(prefs.getString('user_id'), '1001');
+  });
+
+  group('device identity stored with the session', () {
+    late _MemoryBackend legacy;
+    late _MemoryBackend secure;
+
+    setUp(() {
+      legacy = _MemoryBackend();
+      secure = _MemoryBackend();
+      DeviceIdentityStore.debugOverride = DeviceIdentityStore(
+        legacy: legacy,
+        secure: secure,
+      );
+      DeviceIdentity.debugResetRegeneratedFlag();
+    });
+
+    tearDown(() {
+      DeviceIdentityStore.debugOverride = null;
+      DeviceIdentity.debugResetRegeneratedFlag();
+    });
+
+    test('init clears stored auth when the device id had to be regenerated', () async {
+      // 重装后 SharedPreferences 和安全存储里都没有 device_id，但 token 还在：
+      // 这枚 token 绑定的是旧设备，带着它去连只会被服务端按设备会话拒绝。
+      service.refreshStatus = TokenRefreshStatus.ready;
+
+      await service.init();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(service.isLoggedIn, isFalse);
+      expect(service.token, isNull);
+      expect(prefs.getString('access_token'), isNull);
+      expect(secure.value, isNotNull, reason: '新 device_id 已落进安全存储');
+    });
+
+    test('init keeps stored auth when the device id survives in secure storage', () async {
+      secure.value = 'ios_kept-device';
+      service.refreshStatus = TokenRefreshStatus.ready;
+
+      await service.init();
+
+      expect(service.isLoggedIn, isTrue);
+      expect(service.token, 'stored_access');
+      expect(legacy.value, 'ios_kept-device');
+    });
+
+    test('init migrates a legacy device id and keeps stored auth', () async {
+      legacy.value = 'ios_legacy-device';
+      service.refreshStatus = TokenRefreshStatus.ready;
+
+      await service.init();
+
+      expect(service.isLoggedIn, isTrue);
+      expect(secure.value, 'ios_legacy-device');
+    });
   });
 
   test('scheduled refresh only clears auth for invalid session', () async {

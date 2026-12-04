@@ -518,6 +518,7 @@ extension _ImServiceRuntime on ImService {
     _syncV2SessionReloadDeferred = false;
     _syncV2SessionReloadFlight = null;
     _syncV2DeferredBatchCount = 0;
+    _wsCredentialRefreshStreak = 0;
     disconnect();
     await _clearBootstrapInboxSeqFloorForCurrentUser();
     _lastFriendEventSeq = 0;
