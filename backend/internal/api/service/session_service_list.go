@@ -186,8 +186,20 @@ func SessionListAll(userID int64, limit, offset int, sessionType int16) (*Sessio
 		offset = 0
 	}
 
+	// session_type / 可见性必须下推到 SQL：buildSessionItems 会丢弃已删除会话和
+	// 被禁言的群，若先 Limit/Offset 再在内存过滤，每页会不足 limit 条，offset 也会
+	// 和过滤后的结果错位。
+	visibleSessions := store.DB.Model(&model.Session{}).
+		Select("session_id").
+		Where("is_deleted = false AND (session_type <> ? OR moderation_status = ?)",
+			model.SessionTypeGroup, model.SessionModerationStatusActive)
+	if sessionType != 0 {
+		visibleSessions = visibleSessions.Where("session_type = ?", sessionType)
+	}
+
 	var members []model.SessionMember
 	if err := applySessionListOrder(sessionMemberListQuery(userID)).
+		Where("session_id IN (?)", visibleSessions).
 		Limit(limit + 1).Offset(offset).
 		Find(&members).Error; err != nil {
 		return nil, err
@@ -215,7 +227,11 @@ func SessionListAll(userID int64, limit, offset int, sessionType int16) (*Sessio
 		})
 	}
 
-	return &SessionSearchResp{HasMore: hasMore, List: allItems}, nil
+	var nextOffset int
+	if hasMore {
+		nextOffset = offset + len(allItems)
+	}
+	return &SessionSearchResp{HasMore: hasMore, List: allItems, NextOffset: nextOffset}, nil
 }
 
 // SessionSearch 按关键词搜索会话，可按 sessionType 过滤（0 = 不过滤，1 = 私聊，2 = 群聊）。
@@ -342,10 +358,11 @@ func buildSessionSearchResp(items []SessionSearchItem, limit, offset int) *Sessi
 	if end > len(items) {
 		end = len(items)
 	}
-	return &SessionSearchResp{
-		HasMore: hasMore,
-		List:    items[offset:end],
+	resp := &SessionSearchResp{HasMore: hasMore, List: items[offset:end]}
+	if hasMore {
+		resp.NextOffset = end
 	}
+	return resp
 }
 
 func sessionMemberListQuery(userID int64) *gorm.DB {
@@ -357,5 +374,7 @@ func applySessionListOrder(query *gorm.DB) *gorm.DB {
 		Order("is_pinned DESC").
 		Order("CASE WHEN pinned_at IS NULL THEN 1 ELSE 0 END ASC").
 		Order("pinned_at DESC").
-		Order("last_active_at DESC")
+		Order("last_active_at DESC").
+		// session_id 是成员范围内的唯一键，保证并列时排序稳定，分页不重复/不漏行。
+		Order("session_id ASC")
 }

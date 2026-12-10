@@ -109,7 +109,16 @@ func AgentSessionSearch(c *gin.Context) {
 	id := strings.TrimSpace(c.Query("id"))
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	if limit <= 0 {
+		limit = 20
+	}
+	offsetRaw, hasOffset := c.GetQuery("offset")
+	offset, _ := strconv.Atoi(offsetRaw)
+	// page 从 1 开始，仅在未显式传 offset 且 page>1 时生效；offset 优先。
+	page, _ := strconv.Atoi(c.Query("page"))
+	if (!hasOffset || offsetRaw == "") && page > 1 {
+		offset = (page - 1) * limit
+	}
 
 	sessionTypeRaw, _ := strconv.Atoi(c.Query("session_type"))
 	var sessionType int16
