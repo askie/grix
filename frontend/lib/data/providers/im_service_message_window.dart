@@ -394,10 +394,16 @@ extension _ImServiceMessageWindow on ImService {
     final gate = renderGate ?? _sessionRenderGate;
     _beginSessionWindowSync();
     try {
+      var dbQueueWaitMs = 0;
+      var dbReadRunMs = 0;
       final dbMsgs = await _readInitialMessageRows(
         sessionId,
         generation,
         gate,
+        onReadTiming: (waitMs, runMs) {
+          dbQueueWaitMs = waitMs;
+          dbReadRunMs = runMs;
+        },
         publish: (dbMsgs) => _applyInitialMessageRows(
           sessionId: sessionId,
           dbMsgs: dbMsgs,
@@ -409,6 +415,8 @@ extension _ImServiceMessageWindow on ImService {
           // the async bootstrap below, which owns retry scheduling.
           remoteSyncSkipped: remoteHasMore == null && dbMsgs.isNotEmpty,
           phase: 'local_snapshot',
+          dbQueueWaitMs: dbQueueWaitMs,
+          dbReadRunMs: dbReadRunMs,
           shouldPublish: shouldPublish,
         ),
         shouldPublish: shouldPublish,
@@ -588,13 +596,18 @@ extension _ImServiceMessageWindow on ImService {
     Future<void>? gate, {
     required void Function(List<Map<String, dynamic>>) publish,
     bool Function()? shouldPublish,
+    void Function(int waitMs, int runMs)? onReadTiming,
   }) async {
     while (generation == _sessionEntryGeneration &&
         sessionId == currentSessionId) {
       final revision = _sessionMessageRevision;
+      // First-paint read: jump ahead of queued background sync writes so a
+      // backlog cannot hold the chat page on the empty state.
       final rows = await LocalDb.getLatestMessages(
         sessionId,
         limit: ImService._initialMessageLimit + 1,
+        priority: true,
+        onTiming: onReadTiming,
       );
       if (generation != _sessionEntryGeneration ||
           sessionId != currentSessionId)
@@ -621,6 +634,8 @@ extension _ImServiceMessageWindow on ImService {
     required bool remoteSyncFailed,
     required bool remoteSyncSkipped,
     required String phase,
+    int? dbQueueWaitMs,
+    int? dbReadRunMs,
     bool Function()? shouldPublish,
   }) {
     final hasLocalOverflow = dbMsgs.length > ImService._initialMessageLimit;
@@ -679,6 +694,8 @@ extension _ImServiceMessageWindow on ImService {
           'remote_sync_failed': remoteSyncFailed,
           'remote_sync_skipped': remoteSyncSkipped,
           'phase': phase,
+          if (dbQueueWaitMs != null) 'db_queue_wait_ms': dbQueueWaitMs,
+          if (dbReadRunMs != null) 'db_read_run_ms': dbReadRunMs,
         },
         level: newMsgs.isEmpty ? SentryLevel.warning : SentryLevel.info,
       ),
@@ -793,6 +810,7 @@ extension _ImServiceMessageWindow on ImService {
         beforeCreatedAt: cursor.createdAt,
         beforeMsgId: cursor.msgId,
         limit: ImService._messagePageSize + 1,
+        priority: true,
       );
       if (!_isCurrentPageBoundary(
         sessionId,
@@ -825,6 +843,7 @@ extension _ImServiceMessageWindow on ImService {
             beforeCreatedAt: cursor.createdAt,
             beforeMsgId: cursor.msgId,
             limit: ImService._messagePageSize + 1,
+            priority: true,
           );
         } else {
           unawaited(backfill);
@@ -999,6 +1018,7 @@ extension _ImServiceMessageWindow on ImService {
         afterCreatedAt: cursor.createdAt,
         afterMsgId: cursor.msgId,
         limit: ImService._messagePageSize + 1,
+        priority: true,
       );
       if (!_isCurrentPageBoundary(
         sessionId,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -21,7 +22,9 @@ class LocalDb {
   static Database? _db;
   static DatabaseFactory? _databaseFactory;
   static String? _activeUserId;
-  static Future<void> _dbQueue = Future<void>.value();
+  static final Queue<_PendingDbOp> _priorityDbOps = Queue<_PendingDbOp>();
+  static final Queue<_PendingDbOp> _normalDbOps = Queue<_PendingDbOp>();
+  static bool _dbQueueDraining = false;
   static bool _databaseFactoryInitialized = false;
   static bool _markdownRenderCacheSchemaEnsured = false;
   static const String _markdownRenderCacheTable = 'markdown_render_cache';
@@ -39,45 +42,110 @@ class LocalDb {
     return _runSerialized(() => blocker);
   }
 
+  /// Serializes every DB op through one drain loop so lifecycle work
+  /// (`setActiveUser` closes and reopens the handle) never interleaves with
+  /// in-flight ops. Ops still run strictly one at a time; [priority] only
+  /// lets an op skip ahead of *pending* normal ops, never past a running one.
+  ///
+  /// Priority exists for first-paint reads (the chat window's initial rows):
+  /// background sync bursts can enqueue thousands of tiny writes, and a strict
+  /// FIFO turned that backlog into multi-second blank chat screens. Jumping
+  /// ahead of queued writes is safe for those reads because the message
+  /// window self-heals through LocalDbChangeBus once the writes land.
   static Future<T> _runSerialized<T>(
     Future<T> Function() action, {
+    bool priority = false,
+    String? debugLabel,
     void Function(int waitMs, int runMs)? onTiming,
   }) {
-    final previous = _dbQueue;
-    final release = Completer<void>();
-    _dbQueue = release.future;
-    final queuedAtMs = DateTime.now().millisecondsSinceEpoch;
-
-    return (() async {
-      var runStartedAtMs = 0;
-      try {
-        await previous;
-      } catch (_) {}
-      try {
-        runStartedAtMs = DateTime.now().millisecondsSinceEpoch;
-        return await action();
-      } finally {
-        final finishedAtMs = DateTime.now().millisecondsSinceEpoch;
-        final waitMs = runStartedAtMs > 0 ? runStartedAtMs - queuedAtMs : 0;
-        final runMs = runStartedAtMs > 0 ? finishedAtMs - runStartedAtMs : 0;
-        if (waitMs >= 1500 || runMs >= 1500) {
-          debugPrint('⚠️ LocalDb slow queue wait=${waitMs}ms run=${runMs}ms');
+    final completer = Completer<T>();
+    late final _PendingDbOp op;
+    op = _PendingDbOp(
+      queuedAtMs: DateTime.now().millisecondsSinceEpoch,
+      debugLabel: debugLabel,
+      run: () async {
+        try {
+          completer.complete(await action());
+        } catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        } finally {
+          // Runs synchronously before the caller's completer listeners, so
+          // onTiming captures (e.g. the initial-load breadcrumb) are visible
+          // to the caller right after its await.
+          _reportOpTiming(op, onTiming);
         }
-        onTiming?.call(waitMs, runMs);
-        if (!release.isCompleted) {
-          release.complete();
-        }
-      }
-    })();
+      },
+    );
+    (priority ? _priorityDbOps : _normalDbOps).add(op);
+    if (!_dbQueueDraining) {
+      _dbQueueDraining = true;
+      // Defer the drain start by one microtask: the old promise chain parked
+      // every op on `await previous`, and callers rely on an op never running
+      // synchronously inside the call stack that enqueued it (guards like
+      // isCancelled are flipped synchronously right after enqueueing).
+      scheduleMicrotask(() => unawaited(_drainDbQueue()));
+    }
+    return completer.future;
   }
 
-  /// [isCancelled] 在排队到轮到自己执行时（`_runSerialized` 里 `await previous`
-  /// 之后）检查一次：已经过期就直接返回 null，不再跑 [action]。用于连打场景下
+  static void _reportOpTiming(
+    _PendingDbOp op,
+    void Function(int waitMs, int runMs)? onTiming,
+  ) {
+    final finishedAtMs = DateTime.now().millisecondsSinceEpoch;
+    final runStartedAtMs = op.runStartedAtMs ?? op.queuedAtMs;
+    final waitMs = runStartedAtMs - op.queuedAtMs;
+    final runMs = finishedAtMs - runStartedAtMs;
+    if (waitMs >= 1500 || runMs >= 1500) {
+      debugPrint(
+        '⚠️ LocalDb slow queue wait=${waitMs}ms run=${runMs}ms'
+        '${op.debugLabel == null ? '' : ' op=${op.debugLabel}'}',
+      );
+    }
+    onTiming?.call(waitMs, runMs);
+  }
+
+  static Future<void> _drainDbQueue() async {
+    // Anti-starvation: after this many consecutive priority picks, take one
+    // normal op (if any waits) so sustained priority traffic cannot postpone
+    // normal ops indefinitely.
+    const maxConsecutivePriority = 8;
+    var consecutivePriority = 0;
+    try {
+      while (true) {
+        _PendingDbOp? op;
+        if (_priorityDbOps.isNotEmpty &&
+            (consecutivePriority < maxConsecutivePriority ||
+                _normalDbOps.isEmpty)) {
+          op = _priorityDbOps.removeFirst();
+          consecutivePriority++;
+        } else if (_normalDbOps.isNotEmpty) {
+          op = _normalDbOps.removeFirst();
+          consecutivePriority = 0;
+        }
+        if (op == null) break;
+        op.runStartedAtMs = DateTime.now().millisecondsSinceEpoch;
+        try {
+          await op.run();
+        } catch (_) {
+          // Op errors reach the caller through its own completer; this guard
+          // only keeps the drain loop alive.
+        }
+      }
+    } finally {
+      _dbQueueDraining = false;
+    }
+  }
+
+  /// [isCancelled] 在排队到轮到自己执行时（drain loop 取出该 op 后）检查一次：
+  /// 已经过期就直接返回 null，不再跑 [action]。用于连打场景下
   /// 跳过已经被后一次搜索取代、还没轮到执行的过期查询。
   static Future<T?> _withDatabase<T>(
     Future<T> Function(Database db) action, {
     String? expectedUserId,
     bool Function()? isCancelled,
+    bool priority = false,
+    String? debugLabel,
     void Function(int waitMs, int runMs)? onTiming,
   }) {
     return _runSerialized(() async {
@@ -95,7 +163,7 @@ class LocalDb {
         return null;
       }
       return action(db);
-    }, onTiming: onTiming);
+    }, priority: priority, debugLabel: debugLabel, onTiming: onTiming);
   }
 
   static Future<T> _withDatabaseOr<T>(
@@ -103,12 +171,16 @@ class LocalDb {
     Future<T> Function(Database db) action, {
     String? expectedUserId,
     bool Function()? isCancelled,
+    bool priority = false,
+    String? debugLabel,
     void Function(int waitMs, int runMs)? onTiming,
   }) async {
     final result = await _withDatabase(
       action,
       expectedUserId: expectedUserId,
       isCancelled: isCancelled,
+      priority: priority,
+      debugLabel: debugLabel,
       onTiming: onTiming,
     );
     return result ?? fallback;
@@ -449,10 +521,14 @@ class LocalDb {
     String sessionId, {
     int limit = 60,
     String? expectedUserId,
+    bool priority = false,
+    void Function(int waitMs, int runMs)? onTiming,
   }) => LocalDbMessageRepository.getLatestMessages(
     sessionId,
     limit: limit,
     expectedUserId: expectedUserId,
+    priority: priority,
+    onTiming: onTiming,
   );
 
   static Future<Map<String, dynamic>?> getLatestPreviewableMessage(
@@ -468,11 +544,13 @@ class LocalDb {
     required int beforeCreatedAt,
     required String beforeMsgId,
     int limit = 20,
+    bool priority = false,
   }) => LocalDbMessageRepository.getMessagesBefore(
     sessionId,
     beforeCreatedAt: beforeCreatedAt,
     beforeMsgId: beforeMsgId,
     limit: limit,
+    priority: priority,
   );
 
   static Future<List<Map<String, dynamic>>> getMessagesAfter(
@@ -480,11 +558,13 @@ class LocalDb {
     required int afterCreatedAt,
     required String afterMsgId,
     int limit = 20,
+    bool priority = false,
   }) => LocalDbMessageRepository.getMessagesAfter(
     sessionId,
     afterCreatedAt: afterCreatedAt,
     afterMsgId: afterMsgId,
     limit: limit,
+    priority: priority,
   );
 
   static Future<List<Map<String, dynamic>>> getRecentMessagesForSession(
@@ -810,4 +890,17 @@ class LocalDb {
     messageLimit: messageLimit,
     scope: scope,
   );
+}
+
+class _PendingDbOp {
+  _PendingDbOp({
+    required this.run,
+    required this.queuedAtMs,
+    this.debugLabel,
+  });
+
+  final Future<void> Function() run;
+  final int queuedAtMs;
+  final String? debugLabel;
+  int? runStartedAtMs;
 }

@@ -54,6 +54,12 @@ class _FakeImService extends ImService {
   Future<void> refreshSessionsNow() async {}
 
   @override
+  Future<void> loadSessions({
+    bool refreshFromServer = true,
+    bool backfillMissingPeerIdentities = true,
+  }) async {}
+
+  @override
   Future<void> refreshSessionsWindowNow() async {}
 
   @override

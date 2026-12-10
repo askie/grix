@@ -21,6 +21,12 @@ class _FakeImService extends ImService {
 
   @override
   void connect(String wsUrl) {}
+
+  @override
+  Future<void> loadSessions({
+    bool refreshFromServer = true,
+    bool backfillMissingPeerIdentities = true,
+  }) async {}
 }
 
 class _FakeAuthService extends AuthService {

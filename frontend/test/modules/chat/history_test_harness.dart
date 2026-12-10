@@ -81,8 +81,12 @@ Future<void> waitReal(bool Function() check) async {
   throw StateError('recheck wait timed out');
 }
 
-Future<void> flushDb(WidgetTester tester, bool Function() check) async {
-  for (int i = 0; i < 500; i++) {
+Future<void> flushDb(
+  WidgetTester tester,
+  bool Function() check, {
+  int maxIterations = 500,
+}) async {
+  for (int i = 0; i < maxIterations; i++) {
     await tester.pump();
     if (check()) return;
     await tester.runAsync(() async {
@@ -92,7 +96,11 @@ Future<void> flushDb(WidgetTester tester, bool Function() check) async {
   throw StateError('widget/real DB wait timed out');
 }
 
-Future<T> runDb<T>(WidgetTester tester, Future<T> Function() action) async {
+Future<T> runDb<T>(
+  WidgetTester tester,
+  Future<T> Function() action, {
+  int maxIterations = 500,
+}) async {
   bool done = false;
   T? value;
   Object? error;
@@ -110,7 +118,7 @@ Future<T> runDb<T>(WidgetTester tester, Future<T> Function() action) async {
       },
     );
   });
-  await flushDb(tester, () => done);
+  await flushDb(tester, () => done, maxIterations: maxIterations);
   if (error != null) throw error!;
   return value as T;
 }
@@ -303,5 +311,9 @@ Future<void> closeOffline(WidgetTester tester) async {
     });
     await tester.pump();
   }
-  await runDb(tester, () => LocalDb.setActiveUser(null));
+  // Priority paging reads let each page step finish without waiting for the
+  // page's background writes, so by teardown the normal-lane backlog is
+  // larger than under strict FIFO. Draining it is legitimate work; give the
+  // final account close a budget proportional to that backlog.
+  await runDb(tester, () => LocalDb.setActiveUser(null), maxIterations: 3000);
 }

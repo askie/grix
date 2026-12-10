@@ -200,6 +200,7 @@ class LocalDbMessageRepository {
         );
       },
       expectedUserId: expectedUserId,
+      debugLabel: 'writeMessages(${filteredRows.length})',
     );
   }
 
@@ -292,6 +293,8 @@ class LocalDbMessageRepository {
     String sessionId, {
     int limit = 60,
     String? expectedUserId,
+    bool priority = false,
+    void Function(int waitMs, int runMs)? onTiming,
   }) async {
     return LocalDb._withDatabaseOr<List<Map<String, dynamic>>>(
       const <Map<String, dynamic>>[],
@@ -308,6 +311,9 @@ class LocalDbMessageRepository {
         );
       },
       expectedUserId: expectedUserId,
+      priority: priority,
+      debugLabel: 'getLatestMessages',
+      onTiming: onTiming,
     );
   }
 
@@ -338,6 +344,7 @@ class LocalDbMessageRepository {
     required int beforeCreatedAt,
     required String beforeMsgId,
     int limit = 20,
+    bool priority = false,
   }) async {
     return LocalDb._withDatabaseOr<
       List<Map<String, dynamic>>
@@ -358,7 +365,7 @@ class LocalDbMessageRepository {
       return _normalizeMessageRows(
         res.map((row) => Map<String, Object?>.from(row)).toList(),
       );
-    });
+    }, priority: priority, debugLabel: 'getMessagesBefore');
   }
 
   static Future<List<Map<String, dynamic>>> getMessagesAfter(
@@ -366,6 +373,7 @@ class LocalDbMessageRepository {
     required int afterCreatedAt,
     required String afterMsgId,
     int limit = 20,
+    bool priority = false,
   }) async {
     return LocalDb._withDatabaseOr<
       List<Map<String, dynamic>>
@@ -386,7 +394,7 @@ class LocalDbMessageRepository {
       return _normalizeMessageRows(
         res.map((row) => Map<String, Object?>.from(row)).toList(),
       );
-    });
+    }, priority: priority, debugLabel: 'getMessagesAfter');
   }
 
   static Future<List<Map<String, dynamic>>> getRecentMessagesForSession(
