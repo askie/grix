@@ -118,6 +118,8 @@ type SessionSearchItem struct {
 type SessionSearchResp struct {
 	HasMore bool                `json:"has_more"`
 	List    []SessionSearchItem `json:"list"`
+	// NextOffset 仅在有下一页时返回，等于下一页的 offset，方便 agent 续翻。
+	NextOffset int `json:"next_offset,omitempty"`
 }
 
 type sessionSearchKeyword struct {
@@ -127,9 +129,8 @@ type sessionSearchKeyword struct {
 }
 
 type rankedSessionSearchItem struct {
-	item        SessionSearchItem
-	score       int
-	originIndex int
+	item  SessionSearchItem
+	score int
 }
 
 type SessionDetailMember struct {

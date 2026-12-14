@@ -120,8 +120,9 @@ type agentSessionSearchResp struct {
 	Code int    `json:"code"`
 	Msg  string `json:"msg"`
 	Data struct {
-		HasMore bool `json:"has_more"`
-		List    []struct {
+		HasMore    bool `json:"has_more"`
+		NextOffset int  `json:"next_offset"`
+		List       []struct {
 			SessionID string `json:"session_id"`
 			Title     string `json:"title"`
 		} `json:"list"`

@@ -359,7 +359,12 @@ func dispatchSessionSearch(ownerID int64, params map[string]interface{}) (interf
 	if limit <= 0 {
 		limit = 20
 	}
-	offset, _ := paramInt(params, "offset")
+	offset, hasOffset := paramInt(params, "offset")
+	// page 从 1 开始，仅在未显式传 offset 且 page>1 时生效；offset 优先。
+	page, _ := paramInt(params, "page")
+	if !hasOffset && page > 1 {
+		offset = (page - 1) * limit
+	}
 
 	id, hasID := paramString(params, "id")
 	keyword, hasKeyword := paramString(params, "keyword")
