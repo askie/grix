@@ -189,17 +189,15 @@ func SessionListAll(userID int64, limit, offset int, sessionType int16) (*Sessio
 	// session_type / 可见性必须下推到 SQL：buildSessionItems 会丢弃已删除会话和
 	// 被禁言的群，若先 Limit/Offset 再在内存过滤，每页会不足 limit 条，offset 也会
 	// 和过滤后的结果错位。
-	visibleSessions := store.DB.Model(&model.Session{}).
-		Select("session_id").
-		Where("is_deleted = false AND (session_type <> ? OR moderation_status = ?)",
+	query := applyStableSessionListOrder(sessionMemberListQuery(userID)).
+		Where("sessions.is_deleted = false AND (sessions.session_type <> ? OR sessions.moderation_status = ?)",
 			model.SessionTypeGroup, model.SessionModerationStatusActive)
 	if sessionType != 0 {
-		visibleSessions = visibleSessions.Where("session_type = ?", sessionType)
+		query = query.Where("sessions.session_type = ?", sessionType)
 	}
 
 	var members []model.SessionMember
-	if err := applySessionListOrder(sessionMemberListQuery(userID)).
-		Where("session_id IN (?)", visibleSessions).
+	if err := query.
 		Limit(limit + 1).Offset(offset).
 		Find(&members).Error; err != nil {
 		return nil, err
@@ -242,7 +240,7 @@ func SessionSearch(userID int64, keyword string, limit, offset int, sessionType 
 	}
 
 	var members []model.SessionMember
-	if err := applySessionListOrder(sessionMemberListQuery(userID)).
+	if err := applyStableSessionListOrder(sessionMemberListQuery(userID)).
 		Find(&members).Error; err != nil {
 		return nil, err
 	}
@@ -278,7 +276,7 @@ func SessionSearchByID(userID int64, sessionID string, limit, offset int, sessio
 	}
 
 	var members []model.SessionMember
-	if err := applySessionListOrder(sessionMemberListQuery(userID).Where("session_id = ?", normalizedSessionID)).
+	if err := applyStableSessionListOrder(sessionMemberListQuery(userID).Where("session_members.session_id = ?", normalizedSessionID)).
 		Find(&members).Error; err != nil {
 		return nil, err
 	}
@@ -367,6 +365,19 @@ func buildSessionSearchResp(items []SessionSearchItem, limit, offset int) *Sessi
 
 func sessionMemberListQuery(userID int64) *gorm.DB {
 	return store.DB.Where("member_id = ? AND member_type = 1", userID)
+}
+
+// applyStableSessionListOrder 用于 agent 的会话检索（SessionListAll / SessionSearch /
+// SessionSearchByID）。agent 翻页期间会话还会继续收消息，ws/agentmsg 分支会更新
+// session_members.last_active_at，置顶状态也可能变化；若按活跃度或置顶排序，行位置会
+// 在两次请求之间移动，后面的 offset 整体错位，导致下一页重复上一页的内容。
+// 这里改用不随消息变化的键：sessions.created_at（创建后不再修改）+ session_id（唯一）。
+// App 端会话列表仍走 applySessionListOrder，行为保持不变。
+func applyStableSessionListOrder(query *gorm.DB) *gorm.DB {
+	return query.
+		Joins("JOIN sessions ON sessions.session_id = session_members.session_id").
+		Order("sessions.created_at DESC").
+		Order("session_members.session_id ASC")
 }
 
 func applySessionListOrder(query *gorm.DB) *gorm.DB {

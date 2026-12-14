@@ -71,21 +71,22 @@ func rankSessionSearchItems(items []SessionSearchItem, keyword sessionSearchKeyw
 	}
 
 	ranked := make([]rankedSessionSearchItem, 0, len(items))
-	for idx, item := range items {
+	for _, item := range items {
 		score := scoreSessionSearchTitle(item.Title, keyword, 40)
 		score = maxInt(score, scoreSessionSearchTitle(item.SessionID, keyword, 10))
 		ranked = append(ranked, rankedSessionSearchItem{
-			item:        item,
-			score:       score,
-			originIndex: idx,
+			item:  item,
+			score: score,
 		})
 	}
 
+	// 同分时用 session_id 兜底，保证顺序确定：搜索结果来自"全量取出再排序"，
+	// 入参顺序可能随活跃度变化，同分若按入参顺序排，翻页仍会重复/漏行。
 	sort.SliceStable(ranked, func(i, j int) bool {
 		if ranked[i].score != ranked[j].score {
 			return ranked[i].score > ranked[j].score
 		}
-		return ranked[i].originIndex < ranked[j].originIndex
+		return ranked[i].item.SessionID < ranked[j].item.SessionID
 	})
 
 	result := make([]SessionSearchItem, 0, len(ranked))

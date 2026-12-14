@@ -129,9 +129,8 @@ type sessionSearchKeyword struct {
 }
 
 type rankedSessionSearchItem struct {
-	item        SessionSearchItem
-	score       int
-	originIndex int
+	item  SessionSearchItem
+	score int
 }
 
 type SessionDetailMember struct {
