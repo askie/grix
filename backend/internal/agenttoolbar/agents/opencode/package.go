@@ -114,6 +114,10 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 		items = append(items, shared.BuildSelect(in, modelSelect))
 	}
 
+	if effortSelect, ok := openCodeEffortSelect(in); ok {
+		items = append(items, shared.BuildSelect(in, effortSelect))
+	}
+
 	if len(modeOptions) > 0 {
 		modeSelect := shared.ModeSelect("OpenCode")
 		modeSelect.Noun = "运行模式"
@@ -169,6 +173,8 @@ func (p *Package) HandleAction(_ context.Context, in core.ActionInput) (toolprot
 		return handleGetRateLimits(in)
 	case "select_model":
 		return handleSelectModel(in)
+	case "select_reasoning_effort":
+		return handleSelectReasoningEffort(in)
 	case "select_mode":
 		return handleSelectMode(in)
 	default:
@@ -460,6 +466,139 @@ func handleSelectMode(in core.ActionInput) (toolprotocol.ActionResult, error) {
 		"mode_id":       modeID,
 		"display_label": shared.OptionLabel(modeID, modeOptions),
 	}, 15_000, "已切换运行模式")
+}
+
+func handleSelectReasoningEffort(in core.ActionInput) (toolprotocol.ActionResult, error) {
+	effort := strings.TrimSpace(in.Request.OptionID)
+	if effort == "" {
+		return toolprotocol.ActionResult{
+			Outcome: toolprotocol.ActionOutcomeRejected,
+			Code:    "invalid_option",
+			Message: "未选择推理力度",
+		}, nil
+	}
+	effortSelect, ok := openCodeEffortSelect(in.BuildInput)
+	if !ok || shared.BuildSelect(in.BuildInput, effortSelect).Disabled {
+		message := shared.BuildSelect(in.BuildInput, effortSelect).Tooltip
+		if !ok {
+			message = "当前模型不支持调整推理力度"
+		}
+		return toolprotocol.ActionResult{
+			Outcome: toolprotocol.ActionOutcomeRejected,
+			Code:    "action_unavailable",
+			Message: message,
+		}, nil
+	}
+	displayLabel := ""
+	for _, option := range effortSelect.Options {
+		if option.OptionID == effort {
+			displayLabel = option.Label
+			break
+		}
+	}
+	if displayLabel == "" {
+		return toolprotocol.ActionResult{
+			Outcome: toolprotocol.ActionOutcomeRejected,
+			Code:    "invalid_option",
+			Message: "工具栏选项无效",
+		}, nil
+	}
+	return dispatchLocalAction(in, "set_reasoning_effort", map[string]any{
+		"session_id":       in.BuildInput.Session.SessionID,
+		"reasoning_effort": effort,
+		"effort":           effort,
+		"display_label":    displayLabel,
+	}, 15_000, "已提交推理力度切换请求")
+}
+
+func openCodeEffortSelect(in core.BuildInput) (shared.SelectSpec, bool) {
+	options := buildOpenCodeEffortOptions(in.Binding.Meta)
+	current := shared.MetaString(in.Binding.Meta, "reasoning_effort")
+	if current == "" {
+		current = shared.MetaString(in.Binding.Meta, "effort")
+	}
+	label := "推理力度"
+	for _, option := range options {
+		if option.OptionID == current {
+			label = option.Label
+			break
+		}
+	}
+	return shared.SelectSpec{
+		ItemID:              "select_reasoning_effort",
+		GroupID:             "effort_control",
+		ActionID:            "select_reasoning_effort",
+		Icon:                "spark",
+		Placeholder:         "推理力度",
+		Agent:               "OpenCode",
+		Noun:                "推理力度",
+		LocalAction:         "set_reasoning_effort",
+		WaitForOptions:      true,
+		ReadyTooltip:        "切换推理力度",
+		UndeclaredTooltip:   "当前插件未声明 set_reasoning_effort，请升级并重启 grix-connector",
+		EmptyOptionsTooltip: "当前模型不支持调整推理力度",
+		Label:               label,
+		Value:               current,
+		Badge:               label,
+		Options:             options,
+	}, len(options) > 0
+}
+
+func buildOpenCodeEffortOptions(meta map[string]any) []toolprotocol.Option {
+	raw, ok := meta["available_efforts"]
+	if !ok || raw == nil {
+		return nil
+	}
+	var efforts []any
+	switch typed := raw.(type) {
+	case []any:
+		efforts = typed
+	case []string:
+		efforts = make([]any, len(typed))
+		for i, effort := range typed {
+			efforts[i] = effort
+		}
+	default:
+		return nil
+	}
+	options := make([]toolprotocol.Option, 0, len(efforts))
+	seen := make(map[string]struct{}, len(efforts))
+	for _, rawEffort := range efforts {
+		effort, ok := rawEffort.(string)
+		effort = strings.TrimSpace(effort)
+		if !ok || effort == "" {
+			continue
+		}
+		if _, exists := seen[effort]; exists {
+			continue
+		}
+		seen[effort] = struct{}{}
+		options = append(options, toolprotocol.Option{OptionID: effort, Label: openCodeEffortDisplayLabel(effort)})
+	}
+	return options
+}
+
+func openCodeEffortDisplayLabel(effort string) string {
+	switch strings.ToLower(effort) {
+	case "off", "none":
+		return "无"
+	case "minimal":
+		return "极低"
+	case "low":
+		return "低"
+	case "medium":
+		return "中"
+	case "high":
+		return "高"
+	case "xhigh":
+		return "极高"
+	case "max":
+		return "最大"
+	case "ultra":
+		return "极限"
+	default:
+		return effort
+	}
 }
 
 func handleStopOutput(in core.ActionInput) (toolprotocol.ActionResult, error) {

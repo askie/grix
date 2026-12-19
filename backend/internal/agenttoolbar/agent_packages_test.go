@@ -543,6 +543,98 @@ func TestOpenCodePackageHandleAction_ModelAndMode(t *testing.T) {
 	}
 }
 
+func openCodeReasoningBuildInput(localActions []string) core.BuildInput {
+	return core.BuildInput{
+		OwnerID: 1001,
+		Session: core.SessionInfo{SessionID: "sess-opencode"},
+		Agent: core.AgentInfo{
+			AgentID:      9001,
+			OwnerID:      1001,
+			ProviderType: model.AgentProviderAPI,
+			ClientType:   model.AgentClientTypeOpenCode,
+		},
+		Runtime: toolruntime.Profile{Online: true, LocalActions: localActions},
+		Binding: core.BindingInfo{
+			BindingID: "bind-opencode",
+			Cwd:       "/workspace/project",
+			Meta: map[string]any{
+				"available_efforts": []any{"low", "high"},
+				"reasoning_effort":  "high",
+			},
+		},
+	}
+}
+
+func TestOpenCodePackageReasoningEffortFromMeta(t *testing.T) {
+	snapshot, err := opencode.New().Build(context.Background(), openCodeReasoningBuildInput([]string{"set_reasoning_effort"}))
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	item, ok := snapshot.FindItem("select_reasoning_effort")
+	if !ok {
+		t.Fatal("select_reasoning_effort item not found")
+	}
+	if item.Disabled || item.Value != "high" || item.BadgeText != "高" {
+		t.Fatalf("select_reasoning_effort=%+v, want enabled high/高", item)
+	}
+	if len(item.Options) != 2 || item.Options[0].OptionID != "low" || item.Options[1].OptionID != "high" {
+		t.Fatalf("select_reasoning_effort options=%+v", item.Options)
+	}
+}
+
+func TestOpenCodePackageDispatchesReasoningEffort(t *testing.T) {
+	executor := &packageTestExecutor{}
+	result, err := opencode.New().HandleAction(context.Background(), core.ActionInput{
+		BuildInput: openCodeReasoningBuildInput([]string{"set_reasoning_effort"}),
+		Request: toolprotocol.ActionRequest{
+			SessionID: "sess-opencode",
+			ActionID:  "select_reasoning_effort",
+			Event:     "select",
+			OptionID:  "low",
+		},
+		Executor: executor,
+	})
+	if err != nil {
+		t.Fatalf("HandleAction() error = %v", err)
+	}
+	if result.Outcome != toolprotocol.ActionOutcomeAcceptedWithImmediateRefresh {
+		t.Fatalf("HandleAction() outcome=%q", result.Outcome)
+	}
+	if len(executor.localActions) != 1 {
+		t.Fatalf("local actions=%d want=1", len(executor.localActions))
+	}
+	action := executor.localActions[0]
+	if action.ActionType != "set_reasoning_effort" || action.Params["reasoning_effort"] != "low" || action.Params["effort"] != "low" {
+		t.Fatalf("local action=%+v params=%v", action, action.Params)
+	}
+	if action.Params["session_id"] != "sess-opencode" || action.Params["display_label"] != "低" {
+		t.Fatalf("local action params=%v", action.Params)
+	}
+}
+
+func TestOpenCodePackageRejectsUnknownReasoningEffort(t *testing.T) {
+	executor := &packageTestExecutor{}
+	result, err := opencode.New().HandleAction(context.Background(), core.ActionInput{
+		BuildInput: openCodeReasoningBuildInput([]string{"set_reasoning_effort"}),
+		Request: toolprotocol.ActionRequest{
+			SessionID: "sess-opencode",
+			ActionID:  "select_reasoning_effort",
+			Event:     "select",
+			OptionID:  "xhigh",
+		},
+		Executor: executor,
+	})
+	if err != nil {
+		t.Fatalf("HandleAction() error = %v", err)
+	}
+	if result.Outcome != toolprotocol.ActionOutcomeRejected || result.Code != "invalid_option" {
+		t.Fatalf("HandleAction() result=%+v", result)
+	}
+	if len(executor.localActions) != 0 {
+		t.Fatalf("unexpected local actions=%+v", executor.localActions)
+	}
+}
+
 func TestCursorPackageDispatchesMode(t *testing.T) {
 	pkg := cursor.New()
 	buildInput := core.BuildInput{
