@@ -2842,13 +2842,11 @@ Future<void> _showChatMenuSheet(
   final favoriteService = UserSessionFavoriteService();
   final favIds = await favoriteService.listIds();
   final isFavorited = favIds.contains(controller.sessionId);
-  final conversations = Get.isRegistered<ConversationsController>()
-      ? Get.find<ConversationsController>()
-      : null;
+  // 置顶只看会话自身：私聊在首页的置顶是对端级（user_peer_pins），
+  // 与资料页、会话抽屉一致，聊天页菜单只反映会话级置顶。
   final isPinned =
-      conversations?.isConversationPinnedBySession(controller.sessionId) ??
-      (controller.imService.findSessionById(controller.sessionId)?.isPinned ??
-          false);
+      controller.imService.findSessionById(controller.sessionId)?.isPinned ??
+      false;
 
   if (!pageContext.mounted) return;
 
@@ -3053,16 +3051,10 @@ Future<void> _showChatMenuSheet(
                       onTap: () async {
                         if (!popSheetOnce(sheetContext)) return;
                         final pinning = !isPinned;
-                        final ok = conversations != null
-                            ? await conversations
-                                  .setConversationPinnedBySession(
-                                    controller.sessionId,
-                                    isPinned: pinning,
-                                  )
-                            : await controller.imService.setSessionPinned(
-                                controller.sessionId,
-                                isPinned: pinning,
-                              );
+                        final ok = await controller.imService.setSessionPinned(
+                          controller.sessionId,
+                          isPinned: pinning,
+                        );
                         if (!ok) {
                           CustomToast.show(
                             'system_operation_failed'.trParams({
