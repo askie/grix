@@ -180,15 +180,15 @@ func (m *Manager) handlePendingLocalActionResult(conn *agentConn, pending *pendi
 		if strings.TrimSpace(replyText.content) == "" {
 			break
 		}
-		// 查看状态 / where 是一次新的查询，结果应出现在会话最新位置，
-		// 不能改写早先的绑定卡，也不能把这条回执登记成后续绑定卡。
-		queryVerb := sessionStatusQueryVerb(
+		// 状态查询（status/where）与一次性控制（restart/stop）的结果应出现在
+		// 会话最新位置，不能改写早先的绑定卡，也不能把这条回执登记成后续绑定卡。
+		appendOnlyVerb := appendOnlySessionVerb(
 			firstNonEmpty(resultString(resultObject, "verb"), strings.TrimSpace(pending.referenceID)),
 			resultString(resultObject, "outcome"),
 		)
-		if queryVerb != "" {
+		if appendOnlyVerb != "" {
 			replyPending := *pending
-			replyPending.referenceID = queryVerb
+			replyPending.referenceID = appendOnlyVerb
 			replyPending.bindingCardMsgID = 0
 			if ok := m.sendPendingLocalActionReply(replyPending, replyText); !ok {
 				logger.L.Warnf(
@@ -740,21 +740,27 @@ func buildSessionControlResultReply(pending *pendingLocalAction, payload protoco
 	if strings.TrimSpace(fmt.Sprint(cardPayload["reference_id"])) == "" {
 		delete(cardPayload, "reference_id")
 	}
-	if queryVerb := sessionStatusQueryVerb(verb, outcome); queryVerb != "" {
-		cardPayload["verb"] = queryVerb
+	if appendOnlyVerb := appendOnlySessionVerb(verb, outcome); appendOnlyVerb != "" {
+		cardPayload["verb"] = appendOnlyVerb
 	}
 	return buildAgentStatusCardReply(cardPayload)
 }
 
-// sessionStatusQueryVerb 识别工作区状态查询（查看状态 / where）。
-// 这类结果要作为新消息留在会话底部，而不是折进早先的绑定卡。
-func sessionStatusQueryVerb(verb, outcome string) string {
+// appendOnlySessionVerb 识别结果必须作为新消息追加到会话底部、
+// 而不是原地改写早先绑定卡的 session_control 动作：
+// 工作区状态查询（查看状态 / where）与一次性控制（restart / stop）。
+// 归一化返回追加式 verb；restart/stop 的结果同样不得登记为后续绑定卡。
+func appendOnlySessionVerb(verb, outcome string) string {
 	switch strings.TrimSpace(outcome) {
 	case "status", "where":
 		return strings.TrimSpace(outcome)
+	case "restarted":
+		return "restart"
+	case "stopped":
+		return "stop"
 	}
 	switch strings.TrimSpace(verb) {
-	case "status", "where":
+	case "status", "where", "restart", "stop":
 		return strings.TrimSpace(verb)
 	}
 	return ""
@@ -1033,8 +1039,8 @@ func buildSessionControlTimeoutReply(pending *pendingLocalAction, config session
 	if cardInstanceID := strings.TrimSpace(pending.cardInstanceID); cardInstanceID != "" {
 		cardPayload["card_instance_id"] = cardInstanceID
 	}
-	if queryVerb := sessionStatusQueryVerb(pending.referenceID, ""); queryVerb != "" {
-		cardPayload["verb"] = queryVerb
+	if appendOnlyVerb := appendOnlySessionVerb(pending.referenceID, ""); appendOnlyVerb != "" {
+		cardPayload["verb"] = appendOnlyVerb
 	}
 	return buildAgentStatusCardReply(cardPayload)
 }
@@ -1737,7 +1743,7 @@ func (m *Manager) sendPendingLocalActionReply(pending pendingLocalAction, reply 
 	// 像执行了绑定动作。
 	if result != nil && result.MsgID > 0 && pending.kind == "session_control" &&
 		strings.Contains(reply.content, "grix://card/agent_status") &&
-		sessionStatusQueryVerb(pending.referenceID, "") == "" {
+		appendOnlySessionVerb(pending.referenceID, "") == "" {
 		saveBindingCardMsgID(context.Background(), pending.agentID, pending.sessionID, result.MsgID)
 	}
 	return true
@@ -1849,7 +1855,7 @@ func (m *Manager) timeoutPendingLocalAction(actionID string) {
 		config := inferProviderReplyConfig("")
 		reply := buildSessionControlTimeoutReply(pending, config)
 		if strings.TrimSpace(reply.content) != "" {
-			if sessionStatusQueryVerb(pending.referenceID, "") != "" {
+			if appendOnlySessionVerb(pending.referenceID, "") != "" {
 				m.sendPendingLocalActionReply(*pending, reply)
 			} else {
 				m.sendOrUpdateBindingCardReply(*pending, reply)
