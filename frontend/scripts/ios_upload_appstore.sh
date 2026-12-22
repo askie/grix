@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./common_push_env.sh
 . "${SCRIPT_DIR}/common_push_env.sh"
+# shellcheck source=./ios_altool_result.sh
+. "${SCRIPT_DIR}/ios_altool_result.sh"
 IPA_PATH="${1:-${FRONTEND_ROOT}/build/ios/ipa/Grix.ipa}"
 
 fail() {
@@ -198,16 +200,9 @@ main() {
     fail "altool upload failed after retries and build is NOT in ASC; manual upload required: xcrun altool --upload-app -f ${IPA_PATH} --apiKey ... (no timeout)"
   fi
 
-  if [[ "${status}" -ne 0 ]]; then
-    fail "altool upload command failed with exit code ${status}"
-  fi
-
-  if printf '%s\n' "${output}" | grep -q '"product-errors"'; then
-    fail "altool reported product-errors during upload"
-  fi
-
-  if printf '%s\n' "${output}" | grep -q 'ERROR:'; then
-    fail "altool reported upload errors"
+  local reason
+  if ! reason="$(altool_upload_failure_reason "${status}" "${output}")"; then
+    fail "${reason}"
   fi
 }
 
