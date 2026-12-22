@@ -73,6 +73,12 @@ Map<String, dynamic> row(String sid, int id, {String? content}) => {
   'status': 'sent',
   'state_version': '1',
 };
+// Upper bound for real DB waits (10 ms per iteration); returns as soon as the
+// condition holds. Priority paging reads do not wait for a page's background
+// writes, so the normal-lane backlog can be far larger than under strict FIFO
+// and take about 20 s to drain on slow CI machines.
+const int kDbWaitMaxIterations = 3000;
+
 Future<void> waitReal(bool Function() check) async {
   for (int i = 0; i < 500; i++) {
     if (check()) return;
@@ -84,7 +90,7 @@ Future<void> waitReal(bool Function() check) async {
 Future<void> flushDb(
   WidgetTester tester,
   bool Function() check, {
-  int maxIterations = 500,
+  int maxIterations = kDbWaitMaxIterations,
 }) async {
   for (int i = 0; i < maxIterations; i++) {
     await tester.pump();
@@ -99,7 +105,7 @@ Future<void> flushDb(
 Future<T> runDb<T>(
   WidgetTester tester,
   Future<T> Function() action, {
-  int maxIterations = 500,
+  int maxIterations = kDbWaitMaxIterations,
 }) async {
   bool done = false;
   T? value;
@@ -311,9 +317,5 @@ Future<void> closeOffline(WidgetTester tester) async {
     });
     await tester.pump();
   }
-  // Priority paging reads let each page step finish without waiting for the
-  // page's background writes, so by teardown the normal-lane backlog is
-  // larger than under strict FIFO. Draining it is legitimate work; give the
-  // final account close a budget proportional to that backlog.
-  await runDb(tester, () => LocalDb.setActiveUser(null), maxIterations: 3000);
+  await runDb(tester, () => LocalDb.setActiveUser(null));
 }
