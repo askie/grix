@@ -2062,6 +2062,279 @@ func TestHandleLocalActionResult_SessionControlStatusQueryAppendsMessage(t *test
 	}
 }
 
+func TestHandleLocalActionResult_SessionControlRestartStopAppendMessage(t *testing.T) {
+	testCases := []struct {
+		name         string
+		verb         string
+		outcome      string
+		status       string
+		wantVerb     string
+		wantCardStat string
+	}{
+		{name: "restart ok", verb: "restart", outcome: "restarted", status: "ok", wantVerb: "restart", wantCardStat: "success"},
+		{name: "stop ok", verb: "stop", outcome: "stopped", status: "ok", wantVerb: "stop", wantCardStat: "success"},
+		{name: "restart failed", verb: "restart", status: "failed", wantVerb: "restart", wantCardStat: "error"},
+		{name: "stop failed", verb: "stop", status: "failed", wantVerb: "stop", wantCardStat: "error"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRedis := testutil.NewMockRedis()
+			defer mockRedis.Close()
+			originalRDB := appstore.RDB
+			appstore.RDB = mockRedis
+			t.Cleanup(func() { appstore.RDB = originalRDB })
+
+			sendHandler := &mockSendMessageHandler{
+				result: &SendMessageResult{
+					MsgID:     99012,
+					InboxSeq:  3,
+					CreatedAt: time.Now().UnixMilli(),
+				},
+			}
+			mgr := NewManager("", 30*time.Second, sendHandler.handle, nil, nil, nil)
+			defer mgr.Shutdown()
+			var edits []EditMsgPayload
+			mgr.SetEditMsgHandler(func(_ context.Context, _, _ int64, payload EditMsgPayload) error {
+				edits = append(edits, payload)
+				return nil
+			})
+			conn := &agentConn{
+				agentID:      88005,
+				ownerID:      11005,
+				clientID:     "restart-stop-append-" + tc.verb,
+				adapterID:    "claude/base",
+				capabilities: []string{"local_action_v1"},
+				localActions: []string{"session_control"},
+				send:         make(chan []byte, 4),
+			}
+			mgr.putConnForTest(conn)
+
+			sessionID := "sess-" + tc.name
+			const bindingCardMsgID int64 = 88031
+			saveBindingCardMsgID(context.Background(), conn.agentID, sessionID, bindingCardMsgID)
+
+			actionID := "act-" + tc.name
+			mgr.storePendingLocalAction(&pendingLocalAction{
+				actionID:    actionID,
+				kind:        "session_control",
+				agentID:     conn.agentID,
+				ownerID:     conn.ownerID,
+				sessionID:   sessionID,
+				actionType:  "session_control",
+				referenceID: tc.verb,
+			})
+
+			result := map[string]any{
+				"domain": "session_control",
+				"verb":   tc.verb,
+			}
+			if tc.outcome != "" {
+				result["outcome"] = tc.outcome
+				result["binding"] = map[string]any{
+					"cwd":           "/workspace/demo",
+					"worker_status": "ready",
+				}
+			}
+			payload := protocol.LocalActionResultPayload{
+				ActionID: actionID,
+				Status:   tc.status,
+				Result:   result,
+			}
+			if tc.status == "failed" {
+				payload.ErrorCode = "session_runtime_error"
+			}
+			mgr.handleLocalActionResult(conn, makePacket(t, protocol.CmdLocalActionResult, 1, payload))
+
+			if len(edits) != 0 {
+				t.Fatalf("%s edited binding card, edits=%d", tc.name, len(edits))
+			}
+			if len(sendHandler.calls) != 1 {
+				t.Fatalf("send handler calls=%d want=1", len(sendHandler.calls))
+			}
+			cardType, cardPayload := mustParseLocalCardPayload(t, sendHandler.calls[0].Content)
+			if cardType != "agent_status" {
+				t.Fatalf("card_type=%q want=agent_status", cardType)
+			}
+			if got := cardPayload["verb"]; got != tc.wantVerb {
+				t.Fatalf("payload verb=%q want=%q", got, tc.wantVerb)
+			}
+			if got := cardPayload["status"]; got != tc.wantCardStat {
+				t.Fatalf("payload status=%q want=%q", got, tc.wantCardStat)
+			}
+			if kept := loadBindingCardMsgID(context.Background(), conn.agentID, sessionID); kept != bindingCardMsgID {
+				t.Fatalf("binding card msg_id=%d want=%d", kept, bindingCardMsgID)
+			}
+		})
+	}
+}
+
+func TestTimeoutPendingLocalAction_SessionControlRestartStopAppendMessage(t *testing.T) {
+	testCases := []struct {
+		name     string
+		verb     string
+		wantVerb string
+	}{
+		{name: "restart", verb: "restart", wantVerb: "restart"},
+		{name: "stop", verb: "stop", wantVerb: "stop"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockRedis := testutil.NewMockRedis()
+			defer mockRedis.Close()
+			originalRDB := appstore.RDB
+			appstore.RDB = mockRedis
+			t.Cleanup(func() { appstore.RDB = originalRDB })
+
+			sendHandler := &mockSendMessageHandler{
+				result: &SendMessageResult{
+					MsgID:     99013,
+					InboxSeq:  4,
+					CreatedAt: time.Now().UnixMilli(),
+				},
+			}
+			mgr := NewManager("", 30*time.Second, sendHandler.handle, nil, nil, nil)
+			defer mgr.Shutdown()
+			var edits []EditMsgPayload
+			mgr.SetEditMsgHandler(func(_ context.Context, _, _ int64, payload EditMsgPayload) error {
+				edits = append(edits, payload)
+				return nil
+			})
+
+			const agentID int64 = 88006
+			sessionID := "sess-timeout-" + tc.verb
+			const bindingCardMsgID int64 = 88041
+			saveBindingCardMsgID(context.Background(), agentID, sessionID, bindingCardMsgID)
+
+			actionID := "act-timeout-" + tc.verb
+			mgr.storePendingLocalAction(&pendingLocalAction{
+				actionID:         actionID,
+				kind:             "session_control",
+				agentID:          agentID,
+				ownerID:          11006,
+				sessionID:        sessionID,
+				actionType:       "session_control",
+				referenceID:      tc.verb,
+				bindingCardMsgID: bindingCardMsgID,
+			})
+
+			mgr.timeoutPendingLocalAction(actionID)
+
+			if len(edits) != 0 {
+				t.Fatalf("%s timeout edited binding card, edits=%d", tc.verb, len(edits))
+			}
+			if len(sendHandler.calls) != 1 {
+				t.Fatalf("send handler calls=%d want=1", len(sendHandler.calls))
+			}
+			cardType, cardPayload := mustParseLocalCardPayload(t, sendHandler.calls[0].Content)
+			if cardType != "agent_status" {
+				t.Fatalf("card_type=%q want=agent_status", cardType)
+			}
+			if got := cardPayload["verb"]; got != tc.wantVerb {
+				t.Fatalf("payload verb=%q want=%q", got, tc.wantVerb)
+			}
+			if got := cardPayload["status"]; got != "warning" {
+				t.Fatalf("payload status=%q want=warning", got)
+			}
+			if kept := loadBindingCardMsgID(context.Background(), agentID, sessionID); kept != bindingCardMsgID {
+				t.Fatalf("binding card msg_id=%d want=%d", kept, bindingCardMsgID)
+			}
+		})
+	}
+}
+
+func TestHandleLocalActionResult_SessionControlRestartKeepsBindingCardForLaterUpdate(t *testing.T) {
+	mockRedis := testutil.NewMockRedis()
+	defer mockRedis.Close()
+	originalRDB := appstore.RDB
+	appstore.RDB = mockRedis
+	t.Cleanup(func() { appstore.RDB = originalRDB })
+
+	testDB := testutil.NewTestDB()
+	defer testDB.Close()
+	originalDB := appstore.DB
+	appstore.DB = testDB.DB
+	t.Cleanup(func() { appstore.DB = originalDB })
+
+	const restartReplyMsgID int64 = 99014
+	sendHandler := &mockSendMessageHandler{
+		result: &SendMessageResult{
+			MsgID:     restartReplyMsgID,
+			InboxSeq:  5,
+			CreatedAt: time.Now().UnixMilli(),
+		},
+	}
+	mgr := NewManager("", 30*time.Second, sendHandler.handle, nil, nil, nil)
+	defer mgr.Shutdown()
+	var edits []EditMsgPayload
+	mgr.SetEditMsgHandler(func(_ context.Context, _, _ int64, payload EditMsgPayload) error {
+		edits = append(edits, payload)
+		return nil
+	})
+	conn := &agentConn{
+		agentID:      88007,
+		ownerID:      11007,
+		clientID:     "restart-keeps-binding-card",
+		adapterID:    "claude/base",
+		capabilities: []string{"local_action_v1"},
+		localActions: []string{"session_control"},
+		send:         make(chan []byte, 4),
+	}
+	mgr.putConnForTest(conn)
+
+	const sessionID = "sess-restart-binding-update"
+	const bindingCardMsgID int64 = 88051
+	saveBindingCardMsgID(context.Background(), conn.agentID, sessionID, bindingCardMsgID)
+
+	const actionID = "act-restart-binding-update"
+	mgr.storePendingLocalAction(&pendingLocalAction{
+		actionID:    actionID,
+		kind:        "session_control",
+		agentID:     conn.agentID,
+		ownerID:     conn.ownerID,
+		sessionID:   sessionID,
+		actionType:  "session_control",
+		referenceID: "restart",
+	})
+
+	mgr.handleLocalActionResult(conn, makePacket(t, protocol.CmdLocalActionResult, 1, protocol.LocalActionResultPayload{
+		ActionID: actionID,
+		Status:   "ok",
+		Result: map[string]any{
+			"domain":  "session_control",
+			"verb":    "restart",
+			"outcome": "restarted",
+			"binding": map[string]any{
+				"cwd":           "/workspace/demo",
+				"worker_status": "ready",
+			},
+		},
+	}))
+
+	if len(edits) != 0 {
+		t.Fatalf("restart edited binding card, edits=%d", len(edits))
+	}
+	if len(sendHandler.calls) != 1 {
+		t.Fatalf("send handler calls=%d want=1", len(sendHandler.calls))
+	}
+	if kept := loadBindingCardMsgID(context.Background(), conn.agentID, sessionID); kept != bindingCardMsgID {
+		t.Fatalf("binding card msg_id=%d want=%d after restart reply", kept, bindingCardMsgID)
+	}
+
+	mgr.handleUpdateBindingCard(conn, makePacket(t, protocol.CmdUpdateBindingCard, 2, map[string]any{
+		"session_id":    sessionID,
+		"worker_status": "ready",
+		"cwd":           "/workspace/demo",
+	}))
+
+	if len(edits) != 1 {
+		t.Fatalf("update_binding_card edits=%d want=1", len(edits))
+	}
+	if edits[0].MsgID != bindingCardMsgID {
+		t.Fatalf("update_binding_card edited msg_id=%d want original binding card %d (restart reply was %d)",
+			edits[0].MsgID, bindingCardMsgID, restartReplyMsgID)
+	}
+}
+
 func TestSessionControlProtocolContract_InboundWorkerStatusFieldNames(t *testing.T) {
 	testCases := []struct {
 		name    string

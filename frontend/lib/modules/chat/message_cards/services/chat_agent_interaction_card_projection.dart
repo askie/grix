@@ -151,7 +151,7 @@ class ChatAgentInteractionCardProjector {
 
       if (card is! ChatAgentStatusCardData ||
           card.displayCategory != 'session' ||
-          card.isSessionQuery) {
+          card.isAppendOnlySessionResult) {
         continue;
       }
       final targetIndex = _resolveOpenSessionTargetIndex(

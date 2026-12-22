@@ -173,6 +173,77 @@ void main() {
     expect(projection.hiddenIndexes, isNot(contains(2)));
   });
 
+  test('workspace restart and stop results stay on their own messages', () {
+    final openEnvelope = ChatMessageCardCodec.buildAgentOpenSessionCard(
+      summaryText: 'open missing cwd',
+      detailText: 'send cwd',
+    );
+    final restartEnvelope = ChatMessageCardCodec.encode(
+      const ChatAgentStatusCardData(
+        category: 'session',
+        status: 'success',
+        summary: 'Claude 会话已重启。',
+        verb: 'restart',
+      ),
+    );
+    final stopEnvelope = ChatMessageCardCodec.encode(
+      const ChatAgentStatusCardData(
+        category: 'session',
+        status: 'success',
+        summary: 'Claude 会话已停止。',
+        verb: 'stop',
+      ),
+    );
+
+    final projection = ChatAgentInteractionCardProjector.project([
+      MessageModel(
+        msgId: 'm1',
+        sessionId: 's1',
+        senderId: 'agent-1',
+        senderType: 2,
+        createdAt: 1000,
+        content: openEnvelope.content,
+        extra: openEnvelope.extra,
+      ),
+      MessageModel(
+        msgId: 'm2',
+        sessionId: 's1',
+        senderId: 'u-1',
+        senderType: 1,
+        createdAt: 1100,
+        content: 'grix://open/session?cwd=%2Fworkspace%2Fdemo',
+      ),
+      MessageModel(
+        msgId: 'm3',
+        sessionId: 's1',
+        senderId: 'agent-1',
+        senderType: 2,
+        createdAt: 1200,
+        content: restartEnvelope.content,
+        extra: restartEnvelope.extra,
+      ),
+      MessageModel(
+        msgId: 'm4',
+        sessionId: 's1',
+        senderId: 'agent-1',
+        senderType: 2,
+        createdAt: 1300,
+        content: stopEnvelope.content,
+        extra: stopEnvelope.extra,
+      ),
+    ]);
+
+    final overridden = projection.overridesByIndex[0];
+    expect(overridden, isA<ChatAgentOpenSessionCardData>());
+    expect(
+      (overridden as ChatAgentOpenSessionCardData).displaySubmittedPath,
+      '/workspace/demo',
+    );
+    expect(overridden.submissionStatus, isNull);
+    expect(projection.hiddenIndexes, isNot(contains(2)));
+    expect(projection.hiddenIndexes, isNot(contains(3)));
+  });
+
   test('agent interaction projection hides mapped session status card', () {
     final openEnvelope = ChatMessageCardCodec.buildAgentOpenSessionCard(
       summaryText: 'open missing cwd',

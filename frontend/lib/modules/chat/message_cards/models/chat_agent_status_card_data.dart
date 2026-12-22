@@ -28,8 +28,13 @@ class ChatAgentStatusCardData extends ChatMessageCardData {
   String get displayCardInstanceId => cardInstanceId.trim();
   String get displayVerb => verb.trim().toLowerCase();
 
-  /// 工作区「查看状态 / where」查询结果应作为独立消息留在原位。
-  bool get isSessionQuery => displayVerb == 'status' || displayVerb == 'where';
+  /// 需要作为独立消息留在会话底部、不折叠进更早「打开工作区」卡的
+  /// session 结果：状态查询（status/where）与一次性控制（restart/stop）。
+  bool get isAppendOnlySessionResult =>
+      displayVerb == 'status' ||
+      displayVerb == 'where' ||
+      displayVerb == 'restart' ||
+      displayVerb == 'stop';
 
   @override
   Map<String, dynamic> toPayload() {
