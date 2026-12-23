@@ -4149,6 +4149,113 @@ void main() {
       await harness.close();
     });
 
+    Map<String, dynamic> message({required int createdAt, int msgType = 1}) => {
+      'cursor': '1',
+      'kind': 'message.upsert',
+      'entity_type': 'message',
+      'entity_id': '501',
+      'entity_version': '1',
+      'payload': {
+        'msg_id': '501',
+        'session_id': sid,
+        'sender_id': '9',
+        'sender_type': 2,
+        'msg_type': msgType,
+        'content': 'new reply',
+        'created_at': createdAt,
+      },
+    };
+
+    test('a newer message brings a deleted session back', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await harness.sendBatch(
+        from: 0,
+        next: 1,
+        events: [message(createdAt: deletedAt + 5000)],
+      );
+      await _eventually(
+        () => harness.service.sessions.any(
+          (s) => s.title == 'Real title' && s.lastMessage == 'new reply',
+        ),
+      );
+      expect(harness.service.isSessionLocallyDeleted(sid), isFalse);
+      await harness.close();
+    });
+
+    for (final (name, createdAt, msgType) in [
+      ('an older message', deletedAt - 1, 1),
+      ('a streaming placeholder', deletedAt + 5000, 4),
+    ]) {
+      test('$name does not bring a deleted session back', () async {
+        await seedMark();
+        final harness = await _V2Harness.resume();
+        await harness.sendBatch(
+          from: 0,
+          next: 1,
+          events: [message(createdAt: createdAt, msgType: msgType)],
+        );
+        await settle();
+        expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+        expect(harness.service.sessions, isEmpty);
+        await harness.close();
+      });
+    }
+
+    test('the list revives only sessions with a newer message', () async {
+      await seedMark();
+      SessionSnapshotFetchResult listed(int lastMessageTime) =>
+          SessionSnapshotFetchResult(
+            snapshots: [
+              SessionSnapshot(
+                sessionId: sid,
+                title: 'Real title',
+                type: 'private',
+                peerId: '9',
+                peerType: 2,
+                peerNickname: 'Bot',
+                peerUsername: '',
+                updatedAt: deletedAt + 9000,
+                unreadCount: 1,
+                lastMessage: 'missed reply',
+                lastMessageTime: lastMessageTime,
+              ),
+            ],
+            success: true,
+            cursor: 1700000000,
+          );
+      final harness = await _V2Harness.resume();
+      sessionService.snapshotResult = listed(0);
+      await harness.service.refreshSessionsNow();
+      expect(harness.service.sessions, isEmpty);
+      sessionService.snapshotResult = listed(deletedAt + 5000);
+      await harness.service.refreshSessionsNow();
+      expect(harness.service.sessions.single.title, 'Real title');
+      await harness.close();
+    });
+
+    test('a slow device clock does not undo a deletion', () async {
+      final serverTime = DateTime.now().millisecondsSinceEpoch + 60000;
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'title': 'Real title',
+        'type': 'private',
+        'updated_at': serverTime,
+      });
+      final harness = await _V2Harness.resume();
+      await harness.service.loadSessions(refreshFromServer: false);
+      await harness.service.deleteConversation(sid);
+      await harness.sendBatch(
+        from: 0,
+        next: 1,
+        events: [message(createdAt: serverTime)],
+      );
+      await settle();
+      expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+      expect(harness.service.sessions, isEmpty);
+      await harness.close();
+    });
+
     test('a list refresh cut off by connecting is repeated', () async {
       await LocalDb.upsertSession({
         'session_id': sid,

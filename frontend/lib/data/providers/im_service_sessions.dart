@@ -824,7 +824,10 @@ extension _ImServiceSessions on ImService {
       var friendIsPinned = snapshot.friendIsPinned;
       var friendPinnedAt = snapshot.friendPinnedAt;
       var friendIsMuted = snapshot.friendIsMuted;
-      if (_shouldSuppressDeletedSession(sid, snapshot.updatedAt)) {
+      // `lastMessageTime` only covers messages after the server's cutoff, so a
+      // later one arrived after the deletion. `updatedAt` cannot be used: the
+      // deletion itself bumps it.
+      if (!_shouldAcceptDeletedSessionActivity(sid, snapshot.lastMessageTime)) {
         continue;
       }
       final updatedAt = snapshot.updatedAt > 0 ? snapshot.updatedAt : nowMs;
@@ -2325,7 +2328,15 @@ extension _ImServiceSessions on ImService {
     final sid = sessionId.trim();
     if (sid.isEmpty) return;
     await _ensureDeletedSessionsLoaded();
-    final deletedAt = DateTime.now().millisecondsSinceEpoch;
+    // Message times come from the server. With a slow device clock the last
+    // message would look newer than the deletion and bring the session back.
+    var deletedAt = DateTime.now().millisecondsSinceEpoch;
+    final existing = sessions.firstWhereOrNull((s) => s.sessionId == sid);
+    if (existing != null) {
+      for (final at in [existing.updatedAt, existing.lastMessageTime]) {
+        if (at > deletedAt) deletedAt = at;
+      }
+    }
     _locallyDeletedSessions[sid] = deletedAt;
     _persistDeletedSessions();
     _sendSessionHistoryReset(sid, deletedAt);

@@ -567,6 +567,7 @@ extension _ImServiceSyncV2 on ImService {
       if (!result.persisted) {
         throw StateError('sync_v2 local database unavailable');
       }
+      _reviveDeletedSessionsWithNewMessages(result.changedMessageRows);
       _publishSyncV2Changes(
         result,
         // Resume replays the durable log while this flag is still set.
@@ -789,6 +790,26 @@ extension _ImServiceSyncV2 on ImService {
       // The batch is already durable; never fail its ACK over the projection.
       debugPrint('sync_v2 session delta failed: $e');
     }
+  }
+
+  /// Brings a locally deleted session back once a message newer than the
+  /// deletion arrives, matching the server's own list and unread rules
+  /// (`VisibleAfterCutoffExistsSQL`), which ignore streaming placeholders.
+  void _reviveDeletedSessionsWithNewMessages(List<Map<String, dynamic>> rows) {
+    if (_locallyDeletedSessions.isEmpty) return;
+    var revived = false;
+    for (final row in rows) {
+      final sid = row['session_id']?.toString().trim() ?? '';
+      if (!isSessionLocallyDeleted(sid) ||
+          _toInt(row['msg_type']) == 4 ||
+          _toBool(row['is_revoked'])) {
+        continue;
+      }
+      final createdAt = _normalizeMessageCreatedAt(_toInt(row['created_at']));
+      if (_shouldAcceptDeletedSessionActivity(sid, createdAt)) revived = true;
+    }
+    // Sync events carry neither title nor peer for the re-created row.
+    if (revived) unawaited(_refreshSessionsAfterInFlight());
   }
 
   void _publishSyncV2Changes(
