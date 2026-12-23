@@ -459,6 +459,12 @@ class LocalDb {
     expectedUserId: expectedUserId,
   );
 
+  static Future<Map<String, String>> getSessionHistoryResetCommandStates({
+    String? expectedUserId,
+  }) => LocalDbSyncRepository.getSessionHistoryResetCommandStates(
+    expectedUserId: expectedUserId,
+  );
+
   static Future<List<LocalOutboxCommand>> getPendingSessionHistoryResetCommands(
     String sessionId,
   ) => LocalDbSyncRepository.getPendingSessionHistoryResetCommands(sessionId);

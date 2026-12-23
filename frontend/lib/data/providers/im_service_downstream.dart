@@ -2133,7 +2133,14 @@ extension _ImServiceDownstream on ImService {
           break;
 
         case 'session_history_resets_query_ack':
-          _handleSessionHistoryResetsQueryAck(payload);
+          if (_activeSyncMode == 'v2') {
+            // Sync v2 receives deletions as durable events. Importing the
+            // whole list here would hide deleted sessions that have since
+            // received new messages, so it may only lift marks.
+            _liftRestoredSessionMarks(payload, seq: _toInt(data['seq']));
+          } else {
+            _handleSessionHistoryResetsQueryAck(payload);
+          }
           break;
 
         case 'push_revoke':

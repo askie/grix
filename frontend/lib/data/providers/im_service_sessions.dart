@@ -207,6 +207,8 @@ extension _ImServiceSessions on ImService {
     bool isCurrent() => owner == null || _isConnectionOwnerCurrent(owner);
     for (final sid in suppressedDeleted) {
       if (!isCurrent()) return;
+      // The mark may have been lifted since the projection was read.
+      if (!isSessionLocallyDeleted(sid)) continue;
       await LocalDb.deleteConversation(sid, expectedUserId: owner?.userId);
       if (!isCurrent()) return;
     }
@@ -465,12 +467,18 @@ extension _ImServiceSessions on ImService {
       limit: limit,
       maxPages: maxPages,
     );
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      _noteSupersededSessionRefresh(activeOwner);
+      return;
+    }
     final snapshots = result.snapshots;
     if (snapshots.isEmpty && !result.success) return;
 
     await _upsertSessionsFromServerSnapshots(snapshots, owner: activeOwner);
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      _noteSupersededSessionRefresh(activeOwner);
+      return;
+    }
     if (!fullSync) {
       _observeSessionWindowPaginationResult(result);
     }
@@ -585,6 +593,56 @@ extension _ImServiceSessions on ImService {
         _sessionSyncIncrementalInFlight = false;
         _sessionSyncIncrementalOwner = null;
       }
+    }
+  }
+
+  /// Sync events carry neither title nor peer, so a list refresh dropped by a
+  /// connection change has to be repeated or those rows stay untitled.
+  void _noteSupersededSessionRefresh(_ImConnectionOwner owner) {
+    if (owner.userId == null || owner.userId != LocalDb.activeUserId) return;
+    _sessionRefreshSuperseded = true;
+    _redoSupersededSessionRefresh();
+  }
+
+  void _redoSupersededSessionRefresh() {
+    if (!_sessionRefreshSuperseded ||
+        _activeSyncMode != 'v2' ||
+        !_isConnected.value ||
+        !_isAuthenticated.value) {
+      return;
+    }
+    _sessionRefreshSuperseded = false;
+    unawaited(_refreshSessionsAfterInFlight());
+  }
+
+  /// Refreshes the list with data fetched after this call. An in-flight
+  /// refresh may already have skipped sessions, so it is waited for, not
+  /// reused.
+  Future<void> _refreshSessionsAfterInFlight() async {
+    final owner = _captureConnectionOwner();
+    while (true) {
+      final inFlight = _sessionsAuthoritativeRefreshFuture;
+      final inFlightOwner = _sessionsAuthoritativeRefreshOwner;
+      if (inFlight == null ||
+          inFlightOwner?.epoch != owner.epoch ||
+          inFlightOwner?.userId != owner.userId) {
+        break;
+      }
+      try {
+        await inFlight;
+      } catch (_) {}
+      if (!_isConnectionOwnerCurrent(owner)) return;
+    }
+    try {
+      await _syncSessionsFromServerIfNeeded(
+        force: true,
+        limit: ImService._coldStartSessionSnapshotLimit,
+        maxPages: ImService._coldStartSessionSnapshotMaxPages,
+        fullSync: false,
+        owner: owner,
+      );
+    } catch (e) {
+      debugPrint('session refresh after in-flight failed: $e');
     }
   }
 

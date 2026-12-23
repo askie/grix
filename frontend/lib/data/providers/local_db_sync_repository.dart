@@ -1399,6 +1399,29 @@ class LocalDbSyncRepository {
     );
   }
 
+  /// Outbox state of every `session_history_reset` command, by command id.
+  /// Settled rows are kept as receipts, so `acknowledged` proves the server
+  /// has processed that exact deletion.
+  static Future<Map<String, String>> getSessionHistoryResetCommandStates({
+    String? expectedUserId,
+  }) {
+    return LocalDb._withDatabaseOr<Map<String, String>>(
+      const <String, String>{},
+      (db) async {
+        final rows = await db.query(
+          'outbox',
+          columns: const ['command_id', 'state'],
+          where: "command_kind = 'session_history_reset'",
+        );
+        return {
+          for (final row in rows)
+            row['command_id'].toString(): row['state']?.toString() ?? '',
+        };
+      },
+      expectedUserId: expectedUserId,
+    );
+  }
+
   static LocalOutboxCommand _outboxCommandFromRow(Map<String, Object?> row) {
     Map<String, dynamic> payload = const <String, dynamic>{};
     try {
