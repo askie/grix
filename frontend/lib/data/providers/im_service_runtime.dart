@@ -429,6 +429,7 @@ extension _ImServiceRuntime on ImService {
     _resetPullSyncFlight();
     _sessionHistoryResetRetryTimer?.cancel();
     _sessionHistoryResetRetryTimer = null;
+    _resetRestoredSessionCheck();
     _editPreviewFlushTimer?.cancel();
     _editPreviewFlushTimer = null;
     final editPreviewFlushCompleter = _editPreviewFlushCompleter;
@@ -559,6 +560,7 @@ extension _ImServiceRuntime on ImService {
     _sessionWindowPaginationNextAllowedAtMs = 0;
     _lastSessionWindowRefreshAttemptAtMs = 0;
     _sessionTypeHints.clear();
+    _sessionRefreshSuperseded = false;
     _locallyDeletedSessions.clear();
     _locallyRevokedSessions.clear();
     _sessionHistoryResetInFlightAtMs.clear();
@@ -656,6 +658,7 @@ extension _ImServiceRuntime on ImService {
     _resetPullSyncFlight();
     _sessionHistoryResetRetryTimer?.cancel();
     _sessionHistoryResetRetryTimer = null;
+    _resetRestoredSessionCheck();
     _authHandshakeTimer?.cancel();
     _authHandshakeTimer = null;
     _sessionActivityCleanupTimer?.cancel();
@@ -702,6 +705,7 @@ extension _ImServiceRuntime on ImService {
     _sessionWindowPaginationNextAllowedAtMs = 0;
     _lastSessionWindowRefreshAttemptAtMs = 0;
     _sessionTypeHints.clear();
+    _sessionRefreshSuperseded = false;
     _locallyDeletedSessions.clear();
     _locallyRevokedSessions.clear();
     _sessionHistoryResetInFlightAtMs.clear();

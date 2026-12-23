@@ -818,6 +818,20 @@ class ImService extends GetxService {
   final _sessionHistoryResetInFlightAtMs = <String, int>{};
   final _sessionHistoryResetInFlightDeletedAtMs = <String, int>{};
   int _lastSessionHistoryResetSeq = 0;
+
+  /// Delete marks present when this v2 connection authenticated and not yet
+  /// compared with the server's reset list.
+  final _restoredSessionCheckPending = <String, int>{};
+
+  /// Marks covered by the reset-list query currently awaiting its ack. Only
+  /// these may be lifted by that ack.
+  final _restoredSessionCheckQueried = <String, int>{};
+  int _restoredSessionCheckSeq = 0;
+  Timer? _restoredSessionCheckTimer;
+
+  /// A session-list refresh was dropped because the connection changed while
+  /// it was in flight; the next authenticated connection must redo it.
+  bool _sessionRefreshSuperseded = false;
   final _downstreamLagLastLogAtMsByCmd = <String, int>{};
   final _downstreamLagSuppressedByCmd = <String, int>{};
   Timer? _pendingReadRetryTimer;
@@ -1156,6 +1170,7 @@ class ImService extends GetxService {
       ),
     );
   }
+
   RxInt get streamingSessionPreviewTickRx => _streamingSessionPreviewTick;
   bool get hasStreamingSessionPreviews {
     _streamingSessionPreviewTick.value;
@@ -2242,6 +2257,9 @@ class ImService extends GetxService {
   static const int _messagePageSize = 40;
   static const int _initialMessageLimit = 30;
   static const int _coldStartSessionSnapshotLimit = 200;
+  static const Duration _restoredSessionCheckDelay = Duration(
+    milliseconds: 500,
+  );
   static const int _coldStartSessionSnapshotMaxPages = 5;
   static const int _syncV2BootstrapSessionLimit = 200;
   static const int _syncV2BootstrapMaxAttempts = 5;

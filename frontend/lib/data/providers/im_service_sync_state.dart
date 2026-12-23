@@ -784,7 +784,12 @@ extension _ImServiceSyncState on ImService {
     _scheduleSessionHistoryResetRetry();
     final commandId = payload['command_id']?.toString().trim() ?? '';
     if (code == 0) {
-      unawaited(_settleSessionHistoryResetOutbox(sid, commandId: commandId));
+      unawaited(
+        _settleSessionHistoryResetOutbox(
+          sid,
+          commandId: commandId,
+        ).whenComplete(_scheduleRestoredSessionCheck),
+      );
       return;
     }
 
@@ -837,6 +842,104 @@ extension _ImServiceSyncState on ImService {
       if (commandId.isNotEmpty && command.commandId != commandId) continue;
       await LocalDb.rejectOutboxCommand(command);
     }
+  }
+
+  void _resetRestoredSessionCheck() {
+    _restoredSessionCheckTimer?.cancel();
+    _restoredSessionCheckTimer = null;
+    _restoredSessionCheckPending.clear();
+    _restoredSessionCheckQueried.clear();
+    _restoredSessionCheckSeq = 0;
+  }
+
+  /// Starts comparing the persisted delete marks with the server, so sessions
+  /// restored there show up again without reinstalling the app.
+  void _startRestoredSessionCheck() {
+    _resetRestoredSessionCheck();
+    if (_activeSyncMode != 'v2' || _locallyDeletedSessions.isEmpty) return;
+    _restoredSessionCheckPending.addAll(_locallyDeletedSessions);
+    _scheduleRestoredSessionCheck();
+  }
+
+  /// Debounced: an upgraded device may settle hundreds of resets in a row.
+  void _scheduleRestoredSessionCheck() {
+    if (_restoredSessionCheckPending.isEmpty) return;
+    _restoredSessionCheckTimer?.cancel();
+    _restoredSessionCheckTimer = Timer(
+      ImService._restoredSessionCheckDelay,
+      () => unawaited(_queryRestoredSessions()),
+    );
+  }
+
+  Future<void> _queryRestoredSessions() async {
+    _restoredSessionCheckTimer = null;
+    final owner = _captureConnectionOwner();
+    // One query at a time; its ack schedules the next one if marks remain.
+    if (_restoredSessionCheckSeq != 0) return;
+    final states = await LocalDb.getSessionHistoryResetCommandStates(
+      expectedUserId: owner.userId,
+    );
+    if (!_isConnectionOwnerCurrent(owner) ||
+        _activeSyncMode != 'v2' ||
+        !_isConnected.value ||
+        !_isAuthenticated.value ||
+        _channel == null ||
+        _restoredSessionCheckSeq != 0) {
+      return;
+    }
+    final ready = <String, int>{};
+    _restoredSessionCheckPending.removeWhere((sid, deletedAt) {
+      if (_locallyDeletedSessions[sid] != deletedAt) return true;
+      // Until the server confirmed this exact deletion, its absence from the
+      // list only means "not processed yet".
+      if (states['history_reset:$sid:$deletedAt'] != 'acknowledged') {
+        return false;
+      }
+      ready[sid] = deletedAt;
+      return true;
+    });
+    if (ready.isEmpty) return;
+    final seq = _nextActionSeq();
+    if (!_sendPacket({
+      'cmd': 'session_history_resets_query',
+      'seq': seq,
+      'payload': <String, dynamic>{},
+    }, requireAuthenticated: true)) {
+      return;
+    }
+    _restoredSessionCheckSeq = seq;
+    _restoredSessionCheckQueried
+      ..clear()
+      ..addAll(ready);
+  }
+
+  /// Lifts the marks whose confirmed deletion no longer exists on the server.
+  void _liftRestoredSessionMarks(dynamic payload, {required int seq}) {
+    if (_restoredSessionCheckSeq == 0 || seq != _restoredSessionCheckSeq) {
+      return;
+    }
+    final queried = Map<String, int>.of(_restoredSessionCheckQueried);
+    _restoredSessionCheckQueried.clear();
+    _restoredSessionCheckSeq = 0;
+    _scheduleRestoredSessionCheck();
+    // The server answers a failed query with null, an empty list with [].
+    final resets = payload is Map ? payload['resets'] : null;
+    if (resets is! List) return;
+    final stillDeleted = <String>{
+      for (final entry in resets)
+        if (entry is Map) entry['session_id']?.toString().trim() ?? '',
+    };
+    var lifted = 0;
+    queried.forEach((sid, deletedAt) {
+      if (stillDeleted.contains(sid)) return;
+      if (_locallyDeletedSessions[sid] != deletedAt) return;
+      _locallyDeletedSessions.remove(sid);
+      lifted++;
+    });
+    if (lifted == 0) return;
+    debugPrint('lifted $lifted delete marks of sessions restored on server');
+    _persistDeletedSessions();
+    unawaited(_refreshSessionsAfterInFlight());
   }
 
   void _handleSessionHistoryResetSync(Map<String, dynamic> payload) {

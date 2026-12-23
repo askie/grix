@@ -84,6 +84,11 @@ extension _ImServiceSyncV2 on ImService {
     );
     if (!isCurrent()) return;
     await _runPostAuthSuccessStep(
+      'start_restored_session_check',
+      _startRestoredSessionCheck,
+    );
+    if (!isCurrent()) return;
+    await _runPostAuthSuccessStep(
       'queue_deleted_session_read_clears',
       _queueDeletedSessionReadClears,
     );
@@ -160,6 +165,7 @@ extension _ImServiceSyncV2 on ImService {
       _restoreCurrentSessionRealtimeState,
     );
     if (!isCurrent()) return;
+    _redoSupersededSessionRefresh();
   }
 
   bool _sendSyncV2Resume(String generation, int committedCursor) {
@@ -1072,8 +1078,9 @@ extension _ImServiceSyncV2 on ImService {
         final currentIndex = currentMessages.indexWhere(
           (entry) => entry.clientMsgId == clientMsgId,
         );
-        final memStatus =
-            currentIndex != -1 ? (currentMessages[currentIndex].status ?? '') : '';
+        final memStatus = currentIndex != -1
+            ? (currentMessages[currentIndex].status ?? '')
+            : '';
         final effectiveStatus = dbStatus.isNotEmpty ? dbStatus : memStatus;
         if (effectiveStatus.startsWith('sending')) {
           final isDelegate =

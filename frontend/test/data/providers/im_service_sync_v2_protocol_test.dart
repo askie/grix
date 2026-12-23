@@ -229,14 +229,14 @@ class _V2Harness {
   final StreamController<dynamic> downstream;
   final String generation;
 
-  static Future<_V2Harness> resume() async {
+  static Future<_V2Harness> resume({ImService? service}) async {
     await LocalDb.prepareSyncGeneration('pre-bootstrap');
     await LocalDb.markSyncBootstrapComplete(1, committedCursor: 0);
     final sink = _RecordingSink();
     final downstream = StreamController<dynamic>.broadcast();
     ImService.channelConnectorForTest = (_) =>
         _FakeWebSocketChannel(stream: downstream.stream, sink: sink);
-    final service = ImService();
+    service ??= ImService();
     service.connect('ws://127.0.0.1:1/ws');
     await _eventually(() => sink.packets.any((p) => p['cmd'] == 'auth'));
     downstream.add(
@@ -3964,6 +3964,219 @@ void main() {
       }
     },
   );
+
+  group('sessions restored on the server', () {
+    const sid = 'restored-session';
+    const deletedAt = 1700000000000;
+    const commandId = 'history_reset:$sid:$deletedAt';
+
+    SessionSnapshot snapshot() => SessionSnapshot(
+      sessionId: sid,
+      title: 'Real title',
+      type: 'private',
+      peerId: '9',
+      peerType: 2,
+      peerNickname: 'Bot',
+      peerUsername: '',
+      updatedAt: 1690000000000,
+      unreadCount: 0,
+      lastMessage: '',
+    );
+
+    Future<void> seedMark({bool acknowledged = true}) async {
+      SharedPreferences.setMockInitialValues({
+        'deleted_sessions_$userId': jsonEncode({sid: deletedAt}),
+      });
+      if (acknowledged) {
+        await LocalDb.enqueueOutboxCommand(
+          commandId: commandId,
+          commandKind: 'session_history_reset',
+          payload: const {'session_id': sid, 'deleted_at': deletedAt},
+        );
+        await LocalDb.acknowledgeOutboxCommand(commandId);
+      }
+      sessionService.snapshotResult = SessionSnapshotFetchResult(
+        snapshots: [snapshot()],
+        success: true,
+        cursor: 1700000000,
+      );
+    }
+
+    Iterable<Map<String, dynamic>> queries(_V2Harness harness) => harness
+        .sink
+        .packets
+        .where((p) => p['cmd'] == 'session_history_resets_query');
+
+    void answer(_V2Harness harness, Object? resets) => harness.downstream.add(
+      jsonEncode({
+        'cmd': 'session_history_resets_query_ack',
+        'seq': queries(harness).last['seq'],
+        'payload': {'resets': resets},
+      }),
+    );
+
+    Future<void> settle() =>
+        Future<void>.delayed(const Duration(milliseconds: 800));
+
+    test('lifts a confirmed mark and shows the session again', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await _eventually(() => queries(harness).isNotEmpty);
+      expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+      answer(harness, []);
+      await _eventually(
+        () => harness.service.sessions.any((s) => s.title == 'Real title'),
+      );
+      expect(harness.service.isSessionLocallyDeleted(sid), isFalse);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        jsonDecode(prefs.getString('deleted_sessions_$userId') ?? '{}'),
+        isEmpty,
+      );
+      await harness.close();
+    });
+
+    test('keeps the mark while the server still lists the deletion', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await _eventually(() => queries(harness).isNotEmpty);
+      answer(harness, [
+        {'session_id': sid, 'deleted_at': deletedAt},
+      ]);
+      await settle();
+      expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+      expect(sessionService.snapshotFetches, 0);
+      await harness.close();
+    });
+
+    test('a failed query (null) or a foreign seq changes nothing', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await _eventually(() => queries(harness).isNotEmpty);
+      harness.downstream.add(
+        jsonEncode({
+          'cmd': 'session_history_resets_query_ack',
+          'seq': 1,
+          'payload': {'resets': []},
+        }),
+      );
+      answer(harness, null);
+      await settle();
+      expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+      await harness.close();
+    });
+
+    test('an unconfirmed deletion waits for its ack before asking', () async {
+      await seedMark(acknowledged: false);
+      final harness = await _V2Harness.resume();
+      await _eventually(
+        () => harness.sink.packets.any(
+          (p) => p['cmd'] == 'session_history_reset',
+        ),
+      );
+      await settle();
+      expect(queries(harness), isEmpty);
+      harness.downstream.add(
+        jsonEncode({
+          'cmd': 'session_history_reset_ack',
+          'payload': {'session_id': sid, 'code': 0, 'command_id': commandId},
+        }),
+      );
+      await _eventually(() => queries(harness).isNotEmpty);
+      answer(harness, []);
+      await _eventually(() => !harness.service.isSessionLocallyDeleted(sid));
+      await harness.close();
+    });
+
+    test('a deletion repeated after the query is not lifted', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await _eventually(() => queries(harness).isNotEmpty);
+      await harness.service.deleteConversation(sid);
+      answer(harness, []);
+      await settle();
+      expect(harness.service.isSessionLocallyDeleted(sid), isTrue);
+      await harness.close();
+    });
+
+    test('the list never hides sessions that are visible here', () async {
+      await LocalDb.upsertSession({
+        'session_id': 'active-again',
+        'title': 'Active again',
+        'type': 'group',
+        'updated_at': 1700000009000,
+      });
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await harness.service.loadSessions(refreshFromServer: false);
+      await _eventually(() => queries(harness).isNotEmpty);
+      answer(harness, [
+        {'session_id': 'active-again', 'deleted_at': deletedAt},
+        {'session_id': sid, 'deleted_at': deletedAt},
+      ]);
+      await settle();
+      expect(harness.service.isSessionLocallyDeleted('active-again'), isFalse);
+      expect(await LocalDb.getSessionRecord('active-again'), isNotNull);
+      await harness.close();
+    });
+
+    test('lifting does not reuse a refresh that skipped the session', () async {
+      await seedMark();
+      final harness = await _V2Harness.resume();
+      await _eventually(() => queries(harness).isNotEmpty);
+      final fresh = sessionService.snapshotResult;
+      sessionService.snapshotGate = Completer<void>();
+      sessionService.snapshotStarted = Completer<void>();
+      sessionService.snapshotResult = const SessionSnapshotFetchResult(
+        snapshots: [],
+        success: true,
+        cursor: 1700000000,
+      );
+      final refresh = harness.service.refreshSessionsWindowNow();
+      await sessionService.snapshotStarted!.future;
+      answer(harness, []);
+      await _eventually(() => !harness.service.isSessionLocallyDeleted(sid));
+      sessionService.snapshotResult = fresh;
+      sessionService.snapshotStarted = null;
+      final gate = sessionService.snapshotGate!;
+      sessionService.snapshotGate = null;
+      gate.complete();
+      await refresh;
+      await _eventually(
+        () => harness.service.sessions.any((s) => s.title == 'Real title'),
+      );
+      expect(sessionService.snapshotFetches, 2);
+      await harness.close();
+    });
+
+    test('a list refresh cut off by connecting is repeated', () async {
+      await LocalDb.upsertSession({
+        'session_id': sid,
+        'type': 'private',
+        'updated_at': 1690000000000,
+      });
+      sessionService.snapshotGate = Completer<void>();
+      sessionService.snapshotStarted = Completer<void>();
+      sessionService.snapshotResult = SessionSnapshotFetchResult(
+        snapshots: [snapshot()],
+        success: true,
+        cursor: 1700000000,
+      );
+      final early = Get.put<ImService>(ImService());
+      unawaited(early.loadSessions());
+      await sessionService.snapshotStarted!.future;
+      sessionService.snapshotStarted = null;
+      final gate = sessionService.snapshotGate!;
+      sessionService.snapshotGate = null;
+      final harness = await _V2Harness.resume(service: early);
+      gate.complete();
+      await _eventually(
+        () => early.sessions.any((s) => s.title == 'Real title'),
+      );
+      expect(sessionService.snapshotFetches, 2);
+      await harness.close();
+    });
+  });
 
   test('v1 history reset does not leak into the v2 outbox', () async {
     final sink = _RecordingSink();

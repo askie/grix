@@ -429,6 +429,7 @@ extension _ImServiceConnection on ImService {
     _resetPullSyncFlight();
     _sessionHistoryResetRetryTimer?.cancel();
     _sessionHistoryResetRetryTimer = null;
+    _resetRestoredSessionCheck();
     _clearSendAckTimers();
     final oldSubscription = _wsSubscription;
     if (oldSubscription != null) {
