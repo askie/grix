@@ -21,6 +21,7 @@ class _FakeImService extends ImService {
   final List<String> mutedPeerIds = <String>[];
   final Map<String, bool> peerMuteState = <String, bool>{};
   final List<String> deletedSessionIds = <String>[];
+  final List<String> revokedSessionIds = <String>[];
   int refreshSessionsNowCalls = 0;
   int refreshSessionsWindowNowCalls = 0;
   int refreshSessionsIfStaleCalls = 0;
@@ -49,6 +50,16 @@ class _FakeImService extends ImService {
       return;
     }
     deletedSessionIds.add(sid);
+    sessions.removeWhere((session) => session.sessionId == sid);
+  }
+
+  @override
+  Future<void> revokeSessionAccess(String sessionId) async {
+    final sid = sessionId.trim();
+    if (sid.isEmpty) {
+      return;
+    }
+    revokedSessionIds.add(sid);
     sessions.removeWhere((session) => session.sessionId == sid);
   }
 
@@ -3046,7 +3057,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
 
-    expect(imService.deletedSessionIds, contains('stale-private-session'));
+    expect(imService.revokedSessionIds, contains('stale-private-session'));
+    // 自动清理不是用户删除，不能向服务端提交历史清除。
+    expect(imService.deletedSessionIds, isEmpty);
     expect(imService.sessions, isEmpty);
   });
 
@@ -3083,7 +3096,9 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await Future<void>.delayed(Duration.zero);
 
-    expect(imService.deletedSessionIds, contains('stale-group-session'));
+    expect(imService.revokedSessionIds, contains('stale-group-session'));
+    // 自动清理不是用户删除，不能向服务端提交历史清除。
+    expect(imService.deletedSessionIds, isEmpty);
     expect(imService.sessions, isEmpty);
   });
 

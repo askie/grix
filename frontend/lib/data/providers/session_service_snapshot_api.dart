@@ -567,14 +567,11 @@ class _SessionServiceSnapshotApi {
       }
       final httpStatus = e.response?.statusCode ?? 0;
       final networkError = e.response == null;
+      // 4003/4004 会让调用方把会话当成"已失去访问权"清掉，所以只认服务端
+      // 响应体里的业务码。没有业务码的 403/404 来自网关（IP 封禁、WAF、
+      // 路由缺失），与会话权限无关，按临时错误处理。
       if (code == 0 && !networkError) {
-        if (httpStatus == 403) {
-          code = 4003;
-        } else if (httpStatus == 404) {
-          code = 4004;
-        } else {
-          code = 50001;
-        }
+        code = 50001;
       }
       debugPrint('Fetch session detail error: $errMsg');
       return SessionDetailResult(
