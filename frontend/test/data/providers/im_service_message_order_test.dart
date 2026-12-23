@@ -136,6 +136,7 @@ class _FakeFriendService extends FriendService {
 class _SpyImService extends ImService {
   int deleteConversationCalls = 0;
   String? deletedSessionID;
+  final List<String> revokedSessionIds = <String>[];
   int retryPacketCalls = 0;
   String? retriedRemoteSessionId;
   String? retriedRemoteMsgId;
@@ -153,6 +154,12 @@ class _SpyImService extends ImService {
     deleteConversationCalls++;
     deletedSessionID = sessionId.trim();
     sessions.removeWhere((s) => s.sessionId == deletedSessionID);
+  }
+
+  @override
+  Future<void> revokeSessionAccess(String sessionId) async {
+    revokedSessionIds.add(sessionId.trim());
+    sessions.removeWhere((s) => s.sessionId == sessionId.trim());
   }
 
   @override
@@ -6444,8 +6451,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(fakeSessionService.detailCalls, 1);
-      expect(service.deleteConversationCalls, 1);
-      expect(service.deletedSessionID, 'group-rm-2');
+      // 探测结果只在本地移除，不能当成用户删除提交给服务端。
+      expect(service.revokedSessionIds, ['group-rm-2']);
+      expect(service.deleteConversationCalls, 0);
     },
   );
 

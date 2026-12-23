@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1686,6 +1687,23 @@ func isRetryBindingCardReply(content string) bool {
 	return strings.Contains(content, "grix://card/agent_open_session")
 }
 
+// maxReplyClientMsgIDLen matches user_sync_events.command_id VARCHAR(128): the
+// client message id is stored there, and a longer one fails the whole send.
+const maxReplyClientMsgIDLen = 128
+
+// localActionReplyClientMsgID derives the reply's idempotency key from the
+// action id. An action id embeds the event id, which can carry a session UUID
+// and several snowflake ids, so an overlong key is replaced by its digest. The
+// result stays deterministic, so retries still deduplicate.
+func localActionReplyClientMsgID(actionID string) string {
+	id := fmt.Sprintf("local_action_%s_reply", strings.TrimSpace(actionID))
+	if len(id) <= maxReplyClientMsgIDLen {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return fmt.Sprintf("local_action_%x_reply", sum)
+}
+
 func (m *Manager) sendPendingLocalActionReply(pending pendingLocalAction, reply pendingLocalActionReply) bool {
 	if m == nil || m.sendFn == nil {
 		return false
@@ -1694,7 +1712,7 @@ func (m *Manager) sendPendingLocalActionReply(pending pendingLocalAction, reply 
 		return false
 	}
 
-	clientMsgID := fmt.Sprintf("local_action_%s_reply", strings.TrimSpace(pending.actionID))
+	clientMsgID := localActionReplyClientMsgID(pending.actionID)
 	adapterID := ""
 	if conn := m.lookupConn(pending.agentID); conn != nil {
 		adapterID = conn.adapterID

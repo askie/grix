@@ -2589,8 +2589,9 @@ extension _ImServiceSessions on ImService {
       final detailResult = await sessionService.fetchSessionDetailResult(sid);
       if (detailResult.code == 4003 || detailResult.code == 4004) {
         _markSessionAccessRevoked(sid, reason: 'revoked');
+        // 只在本地移除：这不是用户主动删除，不能向服务端提交历史清除。
         final service = this;
-        await service.deleteConversation(sid);
+        await service.revokeSessionAccess(sid);
       }
     } catch (e) {
       debugPrint('Probe session access failed sid=$sid err=$e');

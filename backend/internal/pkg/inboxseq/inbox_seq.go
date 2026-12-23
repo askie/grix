@@ -24,11 +24,6 @@ end
 return redis.call("INCR", key)
 `)
 
-type userInboxSeqSnapshot struct {
-	UserID      int64 `gorm:"column:user_id"`
-	MaxInboxSeq int64 `gorm:"column:max_inbox_seq"`
-}
-
 func normalizePositiveUserIDs(userIDs []int64) []int64 {
 	if len(userIDs) == 0 {
 		return nil
@@ -110,21 +105,20 @@ func loadCurrentMaxByUserTx(
 		}
 	}
 
-	var rows []userInboxSeqSnapshot
-	if err := tx.WithContext(ctx).
-		Model(&model.UserInbox{}).
-		Select("user_id, COALESCE(MAX(inbox_seq), 0) AS max_inbox_seq").
-		Where("user_id IN ?", userIDs).
-		Group("user_id").
-		Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-
-	for _, row := range rows {
-		if row.UserID <= 0 {
-			continue
+	// One lookup per user: MAX with a single user_id equality reads one entry
+	// from the (user_id, inbox_seq) primary key. GROUP BY user_id over an IN
+	// list aggregates every inbox row of those users instead, and it runs while
+	// the per-user sequence locks are held.
+	for userID := range result {
+		var maxSeq int64
+		if err := tx.WithContext(ctx).
+			Model(&model.UserInbox{}).
+			Select("COALESCE(MAX(inbox_seq), 0)").
+			Where("user_id = ?", userID).
+			Scan(&maxSeq).Error; err != nil {
+			return nil, err
 		}
-		result[row.UserID] = row.MaxInboxSeq
+		result[userID] = maxSeq
 	}
 	return result, nil
 }

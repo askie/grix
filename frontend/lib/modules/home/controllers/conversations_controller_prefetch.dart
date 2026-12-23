@@ -189,7 +189,8 @@ class _ConversationsControllerPrefetch {
     controller._sessionDetailPrefetchQueued.remove(sid);
     controller._sessionDetailPrefetchQueue.removeWhere((item) => item == sid);
     controller._groupAvatarVersionForSession(sid).value++;
-    await controller.imService.deleteConversation(sid);
+    // 只在本地移除：这不是用户主动删除，不能向服务端提交历史清除。
+    await controller.imService.revokeSessionAccess(sid);
     return true;
   }
 
