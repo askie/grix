@@ -104,6 +104,56 @@ void main() {
     return tester.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!;
   }
 
+  testWidgets('输入（含拼音组字）不搜索，回车才搜；重复回车不会卡在加载中', (
+    WidgetTester tester,
+  ) async {
+    final searched = <List<String>>[];
+    controller.searchSessionRecordsOverrideForTest = (kws) async {
+      searched.add(kws);
+      return buildManySessions().map((s) => s.toJson()).toList();
+    };
+    controller.searchMessagesOverrideForTest = (_) async => const [];
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+
+    await tester.showKeyboard(find.byType(TextField));
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'zhuang',
+        selection: TextSelection.collapsed(offset: 6),
+        composing: TextRange(start: 0, end: 6),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.isSearching, isFalse);
+    expect(
+      controller.searchInputController.value.composing,
+      const TextRange(start: 0, end: 6),
+      reason: '组字过程不能被打断',
+    );
+    await tester.enterText(find.byType(TextField), '装修');
+    await tester.pump(const Duration(seconds: 1));
+    expect(searched, isEmpty);
+    expect(find.byIcon(Icons.clear_rounded), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(searched, [
+      ['装修'],
+    ]);
+    expect(controller.isSearching, isTrue);
+
+    controller.updateSearchQuery('装修');
+    await tester.pumpAndSettle();
+    expect(searched, hasLength(2));
+    expect(controller.searchInFlight.value, isFalse);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(controller.isSearching, isFalse);
+    expect(searched, hasLength(2));
+  });
+
   testWidgets(
     '搜索态下滚动很多结果之后，搜索框仍然钉在顶部（不滚出屏幕）',
     (WidgetTester tester) async {

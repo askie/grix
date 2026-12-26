@@ -434,11 +434,12 @@ class _ConversationsViewState extends State<ConversationsView>
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: theme.appBarTheme.backgroundColor,
       child: Obx(() {
-        final hasQuery = controller.searchQuery.value.isNotEmpty;
         final searchInFlight = controller.searchInFlight.value;
         return TextField(
           controller: controller.searchInputController,
-          onChanged: controller.updateSearchQuery,
+          textInputAction: TextInputAction.search,
+          onChanged: controller.onSearchInputChanged,
+          onSubmitted: controller.updateSearchQuery,
           decoration: InputDecoration(
             hintText: 'conversations_search'.tr,
             hintStyle: TextStyle(
@@ -449,28 +450,33 @@ class _ConversationsViewState extends State<ConversationsView>
               Icons.search_rounded,
               color: theme.colorScheme.secondary.withValues(alpha: 0.5),
             ),
-            suffixIcon: !hasQuery
-                ? null
-                : searchInFlight
-                ? const Padding(
+            suffixIcon: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller.searchInputController,
+              builder: (context, value, _) {
+                if (value.text.isEmpty) return const SizedBox.shrink();
+                if (searchInFlight) {
+                  return const Padding(
                     padding: EdgeInsets.all(14),
                     child: SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                  )
-                : IconButton(
-                    icon: Icon(
-                      Icons.clear_rounded,
-                      size: 18,
-                      color: theme.colorScheme.secondary.withValues(alpha: 0.6),
-                    ),
-                    onPressed: () => controller.applyExternalSearchQuery(''),
-                    splashRadius: 14,
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
+                  );
+                }
+                return IconButton(
+                  icon: Icon(
+                    Icons.clear_rounded,
+                    size: 18,
+                    color: theme.colorScheme.secondary.withValues(alpha: 0.6),
                   ),
+                  onPressed: () => controller.applyExternalSearchQuery(''),
+                  splashRadius: 14,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                );
+              },
+            ),
             isDense: true,
           ),
         );
