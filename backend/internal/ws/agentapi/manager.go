@@ -357,7 +357,8 @@ type Manager struct {
 	// lower epoch handshake may arrive here after a higher epoch handshake.
 	// Keeping claim+attach ordered prevents that delayed handshake from
 	// replacing (and closing) its already-current successor on the same node.
-	attachMu sync.Mutex
+	// Stripe by agent so connection log I/O never stalls every handshake.
+	attachMu [256]sync.Mutex
 	mu       sync.RWMutex
 	// conns 按 (agentID -> ownerID -> conn) 组织：同一个 agent 可同时挂多条连接，
 	// 每条连接在握手时定死一个 ownerID（主人或被共享者），实现 agent 共享的物理隔离。
@@ -412,14 +413,17 @@ type agentConn struct {
 	ownerID int64
 	// isPrimary 表示这条连接的身份是 agent 主人本人（ownerID == agent.OwnerID）。
 	// 共享连接（被共享者）为 false。用于在只有 agentID 的旧调用点优先取主连接。
-	isPrimary  bool
-	clientID   string
-	clientType string
-	send       chan []byte
+	isPrimary         bool
+	clientID          string
+	deviceFingerprint string
+	clientType        string
+	send              chan []byte
 	// done 在 close() 时关闭，作为「本连接已终止」的唯一信号。
 	// send 通道本身永不关闭：它有多个并发生产者（重放、事件下推、local_action…），
 	// 关闭它会让「先判 closed 再写」的生产者踩到 send on closed channel 而 panic。
 	done chan struct{}
+	// Set before closing done and read only after receiving done.
+	replacementWritten chan struct{}
 	// sendMu 让 sendPayload 的「判活 + 入队」与 close() 互斥，
 	// 使「报告已送达」与「连接仍存活」原子成立——既不丢消息也不重复投递。
 	sendMu sync.Mutex

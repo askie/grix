@@ -3,6 +3,7 @@ package agentapi
 import (
 	"compress/flate"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,26 @@ var codexRequiredLocalActions = []string{
 	"get_context",
 	"set_model",
 	"set_mode",
+}
+
+// Connector 5.3.2 supplies no installation ID. Exclude changing OS releases,
+// network addresses and ports. Missing fields retain legacy claim behavior.
+func connectorDeviceFingerprint(agentID, ownerID int64, auth AuthPayload) string {
+	if strings.TrimSpace(auth.Client) != service.ConnectorClientGrixConnector || isHermesAuthPayload(auth) {
+		return ""
+	}
+	var meta struct{ Hostname, Platform, Arch string }
+	if json.Unmarshal(auth.HostMeta, &meta) != nil {
+		return ""
+	}
+	fields := []string{meta.Hostname, meta.Platform, meta.Arch}
+	for i, field := range fields {
+		fields[i] = strings.ToLower(strings.TrimSpace(field))
+		if fields[i] == "" {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%q", agentID, ownerID, fields))))
 }
 
 func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
@@ -206,27 +227,6 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	resolvedClientType := clientType
-	if resolvedClientType == "" {
-		resolvedClientType = model.NormalizeAgentClientType(authPayload.HostType)
-	}
-	if err := m.persistAgentClientType(agentID, resolvedClientType); err != nil {
-		logger.L.Errorf("agent api client_type persist failed: agent_id=%d client_type=%s err=%v", agentID, resolvedClientType, err)
-		sendPacketDirect(wsConn, protocol.Packet{
-			Cmd: "auth_ack",
-			Seq: firstPacket.Seq,
-			Payload: marshalPayload(AuthAckPayload{
-				Code: 10001,
-				Msg:  "auth failed",
-			}),
-		})
-		return
-	}
-	if err := m.persistAgentHostMeta(agentID, authPayload.HostMeta); err != nil {
-		logger.L.Errorf("agent api host_meta persist failed: agent_id=%d err=%v", agentID, err)
-	}
-	logger.L.Infof("Agent API plugin connected successfully: agent_id=%d client_type=%s", agentID, clientType)
-
 	// Adapter selection
 	var adapterResult *agentadapter.SelectResult
 	var adapterIDStr string
@@ -276,36 +276,33 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	service.RecordAgentConnectorVersion(agentID, authPayload.Client, authPayload.ClientVersion)
-
 	conn := &agentConn{
-		ws:              wsConn,
-		agentID:         agentID,
-		ownerID:         ownerID,
-		isPrimary:       isPrimary,
-		clientID:        strings.TrimSpace(authPayload.Client),
-		clientType:      clientType,
-		adapter:         adapterResultAdapter(adapterResult),
-		adapterID:       adapterIDStr,
-		hostVersion:     authPayload.HostVersion,
-		capabilities:    normalizedCapabilities,
-		localActions:    normalizedLocalActions,
-		skills:          parseAuthSkills(authPayload.Skills),
-		librarySkills:   parseLibrarySkills(authPayload.LibrarySkills),
-		tailnetIP:       resolveTailnetIP(authPayload),
-		clientIP:        connClientIP,
-		connectedAt:     time.Now(),
-		connectionEpoch: connectionEpoch,
-		send:            make(chan []byte, 256),
-		done:            make(chan struct{}),
-		shutdownDrain:   make(chan struct{}),
+		ws:                wsConn,
+		agentID:           agentID,
+		ownerID:           ownerID,
+		isPrimary:         isPrimary,
+		clientID:          strings.TrimSpace(authPayload.Client),
+		deviceFingerprint: connectorDeviceFingerprint(agentID, ownerID, authPayload),
+		clientType:        clientType,
+		adapter:           adapterResultAdapter(adapterResult),
+		adapterID:         adapterIDStr,
+		hostVersion:       authPayload.HostVersion,
+		capabilities:      normalizedCapabilities,
+		localActions:      normalizedLocalActions,
+		skills:            parseAuthSkills(authPayload.Skills),
+		librarySkills:     parseLibrarySkills(authPayload.LibrarySkills),
+		tailnetIP:         resolveTailnetIP(authPayload),
+		clientIP:          connClientIP,
+		connectedAt:       time.Now(),
+		connectionEpoch:   connectionEpoch,
+		send:              make(chan []byte, 256),
+		done:              make(chan struct{}),
+		shutdownDrain:     make(chan struct{}),
 	}
 	// 把 agentConn 关联到后台工作组：关停时才能对它走完整的 close()
 	// （置终止标志 + 关 done），生产者据此立刻知道连接已死。
 	m.bindServeConn(wsConn, conn)
 
-	// 记录连接来源（IP/归属地/异地标记/白名单观测）；失败不影响连接。
-	recordAgentConnection(m, conn)
 	authAck := AuthAckPayload{
 		Code:         0,
 		Msg:          "ok",
@@ -366,6 +363,28 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// authenticated early-return path before the replay goroutine is spawned.
 	defer finishBootstrap()
 	defer m.unregister(conn)
+	resolvedClientType := clientType
+	if resolvedClientType == "" {
+		resolvedClientType = model.NormalizeAgentClientType(authPayload.HostType)
+	}
+	if err := m.persistAgentClientType(agentID, resolvedClientType); err != nil {
+		logger.L.Errorf("agent api client_type persist failed: agent_id=%d client_type=%s err=%v", agentID, resolvedClientType, err)
+		sendPacketDirect(wsConn, protocol.Packet{
+			Cmd: "auth_ack",
+			Seq: firstPacket.Seq,
+			Payload: marshalPayload(AuthAckPayload{
+				Code: 10001,
+				Msg:  "auth failed",
+			}),
+		})
+		return
+	}
+	if err := m.persistAgentHostMeta(agentID, authPayload.HostMeta); err != nil {
+		logger.L.Errorf("agent api host_meta persist failed: agent_id=%d err=%v", agentID, err)
+	}
+	logger.L.Infof("Agent API plugin connected successfully: agent_id=%d client_type=%s", agentID, clientType)
+
+	service.RecordAgentConnectorVersion(agentID, authPayload.Client, authPayload.ClientVersion)
 	if !m.refreshAgentLease(conn) {
 		// A higher epoch won on another node after attach but before auth_ack.
 		// refreshAgentLease closes this stale websocket; never acknowledge it as
@@ -776,8 +795,11 @@ func (m *Manager) attachConn(conn *agentConn) bool {
 // update for an admission already reserved under drainMu. It must never hold
 // drainMu while Redis or notification I/O runs.
 func (m *Manager) attachConnAdmitted(conn *agentConn) bool {
-	m.attachMu.Lock()
-	defer m.attachMu.Unlock()
+	// Snowflake IDs often share their low sequence bits.
+	shard := uint64(conn.agentID) ^ (uint64(conn.agentID) >> 22)
+	lock := &m.attachMu[shard%uint64(len(m.attachMu))]
+	lock.Lock()
+	defer lock.Unlock()
 
 	leaseTTL := m.heartbeat*2 + 5*time.Second
 	claimed, err := m.claimAgentConnectionAuthority(conn, leaseTTL)
@@ -794,6 +816,12 @@ func (m *Manager) attachConnAdmitted(conn *agentConn) bool {
 	}
 	if !claimed {
 		return false
+	}
+
+	// Initialize immutable log metadata only after winning the claim and
+	// before exposing the connection to concurrent refresh or cleanup.
+	if conn.ws != nil && conn.connLogID == 0 {
+		recordAgentConnection(m, conn)
 	}
 
 	// The authority claim is external I/O and intentionally ran without
@@ -835,9 +863,11 @@ func (m *Manager) attachConnAdmitted(conn *agentConn) bool {
 		old.stateMu.Lock()
 		// 仅同一身份(同 ownerID)重连才踢旧连接；不同被共享者/主人的连接并存，互不影响。
 		m.preservePendingForAgentDisconnect(old.agentID)
-		sendShareRevokedNotice(old, "replaced_by_new_connection")
+		if isHermesConn(old) {
+			sendShareRevokedNotice(old, "replaced_by_new_connection")
+		}
 		finalizeAgentConnection(old, "replaced_by_new_connection")
-		old.close()
+		old.closeWithReplacement(true)
 		old.stateMu.Unlock()
 	}
 
@@ -1072,7 +1102,11 @@ func (m *Manager) refreshAgentLease(conn *agentConn) bool {
 				refreshed,
 				err,
 			)
-			conn.close()
+			replaced := false
+			if err == nil {
+				_, replaced = m.agentConnectionStatus(conn)
+			}
+			conn.closeWithReplacement(replaced)
 			return false
 		}
 	} else {
@@ -1207,6 +1241,22 @@ func (c *agentConn) sendPayload(cmd string, seq int64, payload any) bool {
 	return false
 }
 
+const replacementWriteTimeout = 200 * time.Millisecond
+
+// Only writePump may write application frames. A replacement bypasses the
+// business queue so a stale generation cannot drain it before disconnecting.
+func (c *agentConn) writeReplacementNotice() {
+	if c.replacementWritten == nil {
+		return
+	}
+	defer close(c.replacementWritten)
+	_ = c.ws.SetWriteDeadline(time.Now().Add(replacementWriteTimeout))
+	_ = c.ws.WriteJSON(protocol.Packet{
+		Cmd: protocol.CmdKicked, Seq: c.nextSeq(),
+		Payload: marshalPayload(map[string]string{"reason": "replaced_by_new_connection"}),
+	})
+}
+
 func (c *agentConn) writePump(heartbeat time.Duration) {
 	ticker := time.NewTicker(heartbeat)
 	defer func() {
@@ -1243,6 +1293,10 @@ func (c *agentConn) writePump(heartbeat time.Duration) {
 				}
 			}
 		case <-c.done:
+			if c.replacementWritten != nil {
+				c.writeReplacementNotice()
+				return
+			}
 			_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			closeFrame := []byte{}
 			if c.shutdownClose.Load() {
@@ -1251,6 +1305,15 @@ func (c *agentConn) writePump(heartbeat time.Duration) {
 			_ = c.ws.WriteMessage(websocket.CloseMessage, closeFrame)
 			return
 		case data := <-c.send:
+			// select may choose the queue even when done is ready.
+			select {
+			case <-c.done:
+				if c.replacementWritten != nil {
+					c.writeReplacementNotice()
+					return
+				}
+			default:
+			}
 			_ = c.ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			var pkt protocol.Packet
 			if err := json.Unmarshal(data, &pkt); err == nil && pkt.Cmd == protocol.CmdEventStop {
@@ -1294,7 +1357,9 @@ func (c *agentConn) spawn(fn func()) {
 	}()
 }
 
-func (c *agentConn) close() {
+func (c *agentConn) close() { c.closeWithReplacement(false) }
+
+func (c *agentConn) closeWithReplacement(replaced bool) {
 	c.closeOnce.Do(func() {
 		// 与 sendPayload 的「判活 + 入队」互斥：拿到锁就说明没有生产者卡在
 		// 「已判活、尚未入队」的中间态，因此 done 关闭之后不会再有包被塞进
@@ -1304,10 +1369,19 @@ func (c *agentConn) close() {
 		// 只关 done，不关 send：send 有并发生产者，关它会 panic。
 		// done 关闭后 writePump 立即退出，生产者也不再写入。
 		if c.done != nil {
+			if replaced && c.ws != nil && !c.shutdownClose.Load() && !isHermesConn(c) {
+				c.replacementWritten = make(chan struct{})
+			}
 			close(c.done)
 		}
 		c.sendMu.Unlock()
 
+		if c.replacementWritten != nil {
+			select {
+			case <-c.replacementWritten:
+			case <-time.After(replacementWriteTimeout):
+			}
+		}
 		if c.ws != nil {
 			if c.shutdownClose.Load() {
 				// 关停关闭：这里直接关 TCP 会抢在 writePump 的 1001 关闭帧前面，

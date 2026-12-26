@@ -41,7 +41,7 @@ return 0
 // generation for one (agent, owner) identity before auth_ack is sent. The
 // authority hash intentionally has no TTL: an old TCP connection must not be
 // able to resurrect after the newer connection disconnects and its route lease
-// expires. Future handshakes can always replace it with a larger epoch.
+// expires. A live route also fences reconnects by recently displaced devices.
 //
 // KEYS:
 //
@@ -49,15 +49,36 @@ return 0
 //	5 owner capabilities, 6 primary capabilities, 7 primary runtime profile,
 //	8 connection info, 9 owner runtime profile.
 var claimAgentConnectionAuthorityScript = redis.NewScript(`
-local current_epoch = tonumber(redis.call("HGET", KEYS[1], "connection_epoch") or "0") or 0
+local current_epoch_raw = redis.call("HGET", KEYS[1], "connection_epoch") or "0"
+local current_epoch = tonumber(current_epoch_raw) or 0
 local incoming_epoch = tonumber(ARGV[2]) or 0
 if incoming_epoch <= 0 or current_epoch >= incoming_epoch then
   return 0
 end
 
+-- A device claim is advisory, never an authentication factor. A legacy
+-- node can update the epoch without updating these fields during rollout.
+local device = ARGV[6]
+local previous = redis.call("HGET", KEYS[1], "device") or ""
+local displaced = ""
+if device ~= "" and previous ~= ""
+  and redis.call("HGET", KEYS[1], "device_epoch") == current_epoch_raw
+  and redis.call("HGET", KEYS[1], "active") == "1"
+  and redis.call("GET", KEYS[2]) == redis.call("HGET", KEYS[1], "node_id") then
+  displaced = redis.call("HGET", KEYS[1], "displaced") or ""
+  if device ~= previous then
+    if string.find("," .. displaced, "," .. device .. ",", 1, true) then
+      return 0
+    end
+    -- Keep eight fixed-width SHA-256 hex digests with trailing separators.
+    displaced = string.sub(previous .. "," .. displaced, 1, 8 * 65)
+  end
+end
+
 redis.call("HSET", KEYS[1],
+  "device", device, "device_epoch", ARGV[2], "displaced", displaced,
   "node_id", ARGV[1],
-  "connection_epoch", incoming_epoch,
+  "connection_epoch", ARGV[2],
   "active", "1")
 redis.call("SET", KEYS[2], ARGV[1], "EX", ARGV[3])
 redis.call("SADD", KEYS[4], ARGV[4])
@@ -132,6 +153,7 @@ if current_node ~= ARGV[1] or current_epoch ~= incoming_epoch or active ~= "1" t
 end
 
 redis.call("HSET", KEYS[1], "active", "0")
+redis.call("HDEL", KEYS[1], "device", "device_epoch", "displaced")
 if redis.call("GET", KEYS[2]) == ARGV[1] then
   redis.call("DEL", KEYS[2])
 end
@@ -261,6 +283,7 @@ func (m *Manager) claimAgentConnectionAuthority(conn *agentConn, ttl time.Durati
 		authorityTTLSeconds(ttl),
 		conn.ownerID,
 		boolIntString(conn.isPrimary),
+		conn.deviceFingerprint,
 	).Int()
 	return claimed == 1, err
 }
@@ -291,12 +314,19 @@ func (m *Manager) refreshAgentConnectionAuthority(conn *agentConn, ttl time.Dura
 }
 
 func (m *Manager) isAgentConnectionAuthoritative(conn *agentConn) bool {
+	current, _ := m.agentConnectionStatus(conn)
+	return current
+}
+
+// A rejected lease may also mean missing state or a Redis error. Only a
+// confirmed newer active epoch for this identity warrants a replacement kick.
+func (m *Manager) agentConnectionStatus(conn *agentConn) (current, replaced bool) {
 	if conn == nil || conn.agentID <= 0 {
-		return false
+		return false, false
 	}
 	if conn.connectionEpoch <= 0 || store.RDB == nil || strings.TrimSpace(m.getNodeID()) == "" {
 		route := loadAgentRouteForOwner(context.Background(), conn.agentID, conn.ownerID)
-		return route == "" || route == m.getNodeID()
+		return route == "" || route == m.getNodeID(), false
 	}
 	authority, ok, err := loadAgentConnectionAuthority(
 		context.Background(),
@@ -304,18 +334,19 @@ func (m *Manager) isAgentConnectionAuthoritative(conn *agentConn) bool {
 		conn.ownerID,
 	)
 	if err != nil || !ok {
-		return false
+		return false, false
 	}
-	return authority.Active &&
-		authority.NodeID == m.getNodeID() &&
-		authority.ConnectionEpoch == conn.connectionEpoch
+	current = authority.Active && authority.NodeID == m.getNodeID() && authority.ConnectionEpoch == conn.connectionEpoch
+	replaced = authority.Active && authority.ConnectionEpoch > conn.connectionEpoch
+	return current, replaced
 }
 
 // ensureAgentConnectionAuthoritative is used immediately before local wire
 // delivery. A stale positive-epoch connection is closed on rejection so it
 // cannot keep consuming inbound/outbound work until the next heartbeat.
 func (m *Manager) ensureAgentConnectionAuthoritative(conn *agentConn) bool {
-	if m.isAgentConnectionAuthoritative(conn) {
+	current, replaced := m.agentConnectionStatus(conn)
+	if current {
 		return true
 	}
 	if conn != nil && conn.connectionEpoch > 0 {
@@ -326,7 +357,7 @@ func (m *Manager) ensureAgentConnectionAuthoritative(conn *agentConn) bool {
 			m.getNodeID(),
 			conn.connectionEpoch,
 		)
-		conn.close()
+		conn.closeWithReplacement(replaced)
 	}
 	return false
 }
