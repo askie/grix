@@ -43,10 +43,11 @@ class FavoritesView extends StatelessWidget {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               color: theme.appBarTheme.backgroundColor,
-              child: Obx(() {
-                final hasQuery = controller.searchQuery.value.isNotEmpty;
-                return TextField(
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: controller.searchController,
+                builder: (context, value, _) => TextField(
                   controller: controller.searchController,
+                  textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: 'favorites_search_hint'.tr,
                     hintStyle: TextStyle(
@@ -57,7 +58,7 @@ class FavoritesView extends StatelessWidget {
                       Icons.search_rounded,
                       color: theme.colorScheme.secondary.withValues(alpha: 0.5),
                     ),
-                    suffixIcon: hasQuery
+                    suffixIcon: value.text.isNotEmpty
                         ? IconButton(
                             icon: Icon(
                               Icons.close_rounded,
@@ -74,9 +75,13 @@ class FavoritesView extends StatelessWidget {
                         : null,
                     isDense: true,
                   ),
-                  onChanged: controller.onSearchChanged,
-                );
-              }),
+                  // 编辑过程不筛选，回车才搜；删空时恢复完整列表。
+                  onChanged: (v) {
+                    if (v.trim().isEmpty) controller.onSearchChanged('');
+                  },
+                  onSubmitted: controller.onSearchChanged,
+                ),
+              ),
             ),
             Expanded(
               child: Obx(() {

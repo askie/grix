@@ -711,18 +711,16 @@ class _SessionSearchFieldState extends State<_SessionSearchField> {
     _editController = TextEditingController(
       text: widget.controller.searchQuery.value,
     );
-    _editController.addListener(_onTextChanged);
   }
 
   @override
   void dispose() {
-    _editController.removeListener(_onTextChanged);
     _editController.dispose();
     super.dispose();
   }
 
-  void _onTextChanged() {
-    widget.controller.searchQuery.value = _editController.text;
+  void _applySearch(String query) {
+    widget.controller.searchQuery.value = query;
   }
 
   @override
@@ -730,10 +728,15 @@ class _SessionSearchFieldState extends State<_SessionSearchField> {
     final theme = Theme.of(context);
 
     return Obx(() {
-      final query = widget.controller.searchQuery.value;
       final inFlight = widget.controller.searchInFlight.value;
       return TextField(
         controller: _editController,
+        textInputAction: TextInputAction.search,
+        // 编辑过程不查库，回车才搜；删空时退出搜索。
+        onChanged: (value) {
+          if (value.trim().isEmpty) _applySearch('');
+        },
+        onSubmitted: _applySearch,
         style: theme.textTheme.bodyMedium,
         decoration: InputDecoration(
           hintText: 'account_info_history_search_hint'.tr,
@@ -759,18 +762,24 @@ class _SessionSearchFieldState extends State<_SessionSearchField> {
                     ),
                   ),
                 )
-              : query.isNotEmpty
-              ? GestureDetector(
-                  onTap: () {
-                    _editController.clear();
-                  },
-                  child: Icon(
-                    Icons.close_rounded,
-                    size: 18,
-                    color: theme.colorScheme.secondary.withValues(alpha: 0.6),
-                  ),
-                )
-              : null,
+              : ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _editController,
+                  builder: (context, value, _) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : GestureDetector(
+                          onTap: () {
+                            _editController.clear();
+                            _applySearch('');
+                          },
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: theme.colorScheme.secondary.withValues(
+                              alpha: 0.6,
+                            ),
+                          ),
+                        ),
+                ),
           filled: true,
           fillColor: theme.colorScheme.surface,
           contentPadding: const EdgeInsets.symmetric(

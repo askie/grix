@@ -2044,6 +2044,9 @@ void main() {
         'carol',
       );
       await tester.pumpAndSettle();
+      expect(find.text('Alpha Bot'), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
 
       expect(find.text('Carol'), findsOneWidget);
       expect(find.text('Alpha Bot'), findsNothing);
@@ -2052,6 +2055,7 @@ void main() {
         find.byKey(const Key('contact_agent_picker_search_field')),
         'agent-alpha',
       );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
       await tester.pumpAndSettle();
 
       expect(find.text('Alpha Bot'), findsOneWidget);

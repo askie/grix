@@ -133,20 +133,27 @@ class _ContactAgentPickerSheetState extends State<_ContactAgentPickerSheet> {
               key: const Key('contact_agent_picker_search_field'),
               controller: _searchController,
               autofocus: true,
-              onChanged: (value) => setState(() => _keyword = value),
+              textInputAction: TextInputAction.search,
+              onChanged: (value) {
+                if (value.trim().isEmpty) setState(() => _keyword = '');
+              },
+              onSubmitted: (value) => setState(() => _keyword = value),
               decoration: InputDecoration(
                 hintText: 'ai_agent_insert_id_search_hint'.tr,
                 prefixIcon: const Icon(Icons.search_rounded),
                 isDense: true,
-                suffixIcon: _keyword.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _keyword = '');
-                        },
-                      ),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) => value.text.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _keyword = '');
+                          },
+                        ),
+                ),
               ),
             ),
           ),

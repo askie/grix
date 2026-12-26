@@ -43,6 +43,12 @@ void main() {
 
       await tester.enterText(find.byType(TextField), 'beta');
       await tester.pumpAndSettle();
+      expect(find.text('Alpha'), findsOneWidget);
+      expect(button().onPressed, isNotNull);
+
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('Alpha'), findsNothing);
 
       expect(button().onPressed, isNull);
     });

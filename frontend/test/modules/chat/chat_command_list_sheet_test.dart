@@ -89,4 +89,22 @@ void main() {
     expect(searchField.decoration?.hintText, '输入关键词');
     expect(find.text('/stop'), findsOneWidget);
   });
+
+  testWidgets('输入不筛选，回车才筛选，点叉恢复全部', (tester) async {
+    await pumpSheet(tester, showSkillLibrary: false);
+    final field = find.byKey(const Key('chat_sheet_search_field'));
+
+    await tester.enterText(field, 'compact');
+    await tester.pumpAndSettle();
+    expect(find.text('/stop'), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('/stop'), findsNothing);
+    expect(find.text('/compact'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.text('/stop'), findsOneWidget);
+  });
 }
