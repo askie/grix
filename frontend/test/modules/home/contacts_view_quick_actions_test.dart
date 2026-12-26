@@ -25,6 +25,14 @@ class _FakeFriendService extends FriendService {
     ]);
   }
 
+  final List<String> searched = [];
+
+  @override
+  Future<List<UserSearchItem>> searchUsers(String keyword) async {
+    searched.add(keyword);
+    return [];
+  }
+
   @override
   Future<void> loadFriendList() async {}
 
@@ -81,5 +89,26 @@ void main() {
 
     expect(find.text('Delete Friend'), findsOneWidget);
     expect(find.text('Block User'), findsOneWidget);
+  });
+
+  testWidgets('user search runs only when submitted', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(buildApp());
+    await tester.pumpAndSettle();
+    final service = Get.find<FriendService>() as _FakeFriendService;
+
+    await tester.enterText(find.byType(TextField), 'bob');
+    await tester.pumpAndSettle();
+    expect(service.searched, isEmpty);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(service.searched, ['bob']);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(Get.find<ContactsController>().hasSearchQuery.value, isFalse);
   });
 }

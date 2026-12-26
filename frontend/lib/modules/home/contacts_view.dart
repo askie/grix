@@ -90,10 +90,11 @@ class ContactsView extends GetView<ContactsController> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             color: theme.appBarTheme.backgroundColor,
-            child: Obx(() {
-              final hasQuery = controller.hasSearchQuery.value;
-              return TextField(
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller.searchController,
+              builder: (context, value, _) => TextField(
                 controller: controller.searchController,
+                textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: 'friend_search_hint'.tr,
                   hintStyle: TextStyle(
@@ -104,7 +105,7 @@ class ContactsView extends GetView<ContactsController> {
                     Icons.search_rounded,
                     color: theme.colorScheme.secondary.withValues(alpha: 0.5),
                   ),
-                  suffixIcon: hasQuery
+                  suffixIcon: value.text.isNotEmpty
                       ? IconButton(
                           icon: Icon(
                             Icons.close_rounded,
@@ -119,15 +120,12 @@ class ContactsView extends GetView<ContactsController> {
                   isDense: true,
                 ),
                 onChanged: (v) {
-                  if (v.trim().isNotEmpty) {
-                    controller.searchUsers(v);
-                  } else {
-                    controller.resetSearch();
-                  }
+                  // 编辑过程不发请求，回车才搜；删空时退出搜索。
+                  if (v.trim().isEmpty) controller.resetSearch();
                 },
                 onSubmitted: controller.searchUsers,
-              );
-            }),
+              ),
+            ),
           ),
           Expanded(
             child: Obx(() {

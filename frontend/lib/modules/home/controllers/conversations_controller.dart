@@ -204,7 +204,6 @@ class ConversationsController extends GetxController {
   Worker? _sessionsLoadWorker;
   Worker? _currentSessionWorker;
   Worker? _streamingPreviewWorker;
-  Worker? _searchQueryWorker;
   bool _isDrainingSessionDetailPrefetchQueue = false;
   bool _pageVisibleRefreshInFlight = false;
   Timer? _deferredPageVisibleRefreshTimer;
@@ -237,8 +236,8 @@ class ConversationsController extends GetxController {
   final searchQuery = ''.obs;
 
   /// 顶部搜索框的输入控制器。由控制器持有，AI 调 grix_local_search 时可以
-  /// 直接把关键词写进输入框（见 [applyExternalSearchQuery]），输入框显示的
-  /// 文本与 [searchQuery] 始终是同一份状态。
+  /// 直接把关键词写进输入框（见 [applyExternalSearchQuery]）。输入框文本只有
+  /// 回车提交后才写入 [searchQuery]，两者在编辑过程中可以不同。
   final TextEditingController searchInputController = TextEditingController();
 
   final _groupedSessions = <ConversationListItem>[].obs;
@@ -338,15 +337,6 @@ class ConversationsController extends GetxController {
       imService.streamingSessionPreviewTickRx,
       (_) => _onStreamingPreviewChanged(),
     );
-    _searchQueryWorker = debounce(searchQuery, (_) {
-      final keyword = searchQuery.value.trim();
-      if (keyword.isEmpty) {
-        _clearSearchSections();
-        _rebuildGroupedSessionsImmediately();
-      } else {
-        _performDbSearch(keyword);
-      }
-    }, time: const Duration(milliseconds: 200));
     reloadFavoriteIds();
     // 冷启动补齐草稿索引，让列表不进聊天页也能挂"草稿"标记。
     unawaited(
@@ -390,7 +380,6 @@ class ConversationsController extends GetxController {
     _sessionsLoadWorker?.dispose();
     _currentSessionWorker?.dispose();
     _streamingPreviewWorker?.dispose();
-    _searchQueryWorker?.dispose();
     searchInputController.dispose();
     _deferredPageVisibleRefreshTimer?.cancel();
     _deferredPageVisibleRefreshTimer = null;
@@ -1808,8 +1797,6 @@ class ConversationsController extends GetxController {
     final keywords = LocalDbSearchRepository.tokenize(keyword);
     if (keywords.isEmpty) return;
 
-    // updateSearchQuery/applyExternalSearchQuery 在关键词从空变非空的当下已
-    // 经同步做过这一步；这里保留是幂等兜底（例如未来新增的调用路径漏做）。
     _enterSearchImmediately();
 
     _searchContacts.assignAll(
@@ -2042,12 +2029,19 @@ class ConversationsController extends GetxController {
     );
   }
 
+  /// 输入框文本变化：编辑过程（含输入法组字）不触发搜索，只在删空时退出搜索。
+  void onSearchInputChanged(String text) {
+    if (text.trim().isEmpty && isSearching) updateSearchQuery('');
+  }
+
+  /// 提交关键词（回车）并立即搜索；空关键词退出搜索。
   void updateSearchQuery(String query) {
     searchQuery.value = query;
-    if (query.trim().isEmpty) {
+    final keyword = query.trim();
+    if (keyword.isEmpty) {
       _clearSearchImmediately();
     } else {
-      _enterSearchImmediately();
+      unawaited(_performDbSearch(keyword));
     }
   }
 
@@ -2061,30 +2055,19 @@ class ConversationsController extends GetxController {
         selection: TextSelection.collapsed(offset: text.length),
       );
     }
-    searchQuery.value = text;
-    if (text.isEmpty) {
-      _clearSearchImmediately();
-    } else {
-      _enterSearchImmediately();
-    }
+    updateSearchQuery(text);
   }
 
-  /// 关键词被清空（叉掉 / 退格删空）时同步执行，不等 200ms 去抖：
-  /// `isSearching` 在 `searchQuery.value` 变空的当下就已经是 false、视图
-  /// 立刻切回全量列表分支，如果还要等去抖才清空 `_groupedSessions` 里的
-  /// 搜索结果/占位，中间会有一闪"暂无会话"空态或空列表的窗口。
-  /// debounce 回调里的空关键词分支原样保留，作幂等兜底。
+  /// 关键词被清空（叉掉 / 退格删空）时同步恢复全量列表：`isSearching` 在
+  /// `searchQuery.value` 变空的当下就已经是 false，延后恢复会闪一下空列表。
   void _clearSearchImmediately() {
     _clearSearchSections();
     _rebuildGroupedSessionsImmediately();
   }
 
-  /// 关键词从空变非空时同步执行，不等 200ms 去抖：立刻置 in-flight 与两段
-  /// pending，避免去抖窗口内 `searchInFlight` 还是 false、而 `_groupedSessions`
-  /// 仍是清空前的全量列表或已经播成的空列表，被 `shouldShowSearchNoMatch`
-  /// 误判成"无匹配"一闪而过。`_searchSessionsBlanked` 保证会话段占位只清一次；
-  /// `_performDbSearch` 里保留同一段逻辑作幂等兜底（连打改词、或先于本方法
-  /// 触发的历史路径都不会重复清空/漏置位）。
+  /// 每轮搜索派发查询前同步置 in-flight 与两段 pending，避免被
+  /// `shouldShowSearchNoMatch` 误判成"无匹配"一闪而过。
+  /// `_searchSessionsBlanked` 保证改词重搜时会话段占位只清一次。
   void _enterSearchImmediately() {
     searchInFlight.value = true;
     _sessionsSearchPending.value = true;
