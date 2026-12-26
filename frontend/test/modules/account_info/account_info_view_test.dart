@@ -699,4 +699,59 @@ void main() {
     expect(sessionService.threadRequestCursors, ['', 'cursor-2']);
     expect(controller.conversationSessions.length, 31);
   });
+
+  testWidgets('history search applies only when submitted', (
+    WidgetTester tester,
+  ) async {
+    final imService = _FakeImService();
+    final agentService = _FakeAgentService();
+
+    agentService.agents.assignAll([
+      AgentModel(id: 'agent-9', agentName: 'Planner', ownerID: 'owner-1'),
+    ]);
+    imService.sessions.assignAll([
+      SessionModel(
+        sessionId: 'agent-sid',
+        title: 'Planner',
+        type: 'private',
+        peerId: 'agent-9',
+        peerType: 2,
+        updatedAt: 10,
+        unreadCount: 0,
+        lastMessage: 'hello',
+        lastMessageTime: 10,
+      ),
+    ]);
+
+    Get.put<AccountInfoController>(
+      AccountInfoController(
+        initialArguments: {'peer_id': 'agent-9', 'peer_type': '2'},
+        imService: imService,
+        agentService: agentService,
+        authService: _FakeAuthService(userId: 'owner-1'),
+      ),
+    );
+
+    final controller = Get.find<AccountInfoController>();
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: AppTranslations(),
+        locale: const Locale('en', 'US'),
+        home: const AccountInfoView(),
+      ),
+    );
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField), 'design');
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.searchQuery.value, isEmpty);
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.searchQuery.value, 'design');
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump(const Duration(seconds: 1));
+    expect(controller.searchQuery.value, isEmpty);
+  });
 }

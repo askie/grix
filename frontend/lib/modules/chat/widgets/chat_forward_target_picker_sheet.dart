@@ -110,19 +110,11 @@ class _ChatForwardTargetPickerSheetState
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
             child: TextField(
               controller: _searchController,
+              textInputAction: TextInputAction.search,
               onChanged: (value) {
-                setState(() {
-                  _searchQuery = value;
-                  final nextFiltered = _resolveFilteredOptionsByQuery(
-                    _searchQuery,
-                  );
-                  if (!nextFiltered.any(
-                    (option) => option.sessionId == _selectedSessionId,
-                  )) {
-                    _selectedSessionId = '';
-                  }
-                });
+                if (value.trim().isEmpty) _applySearch('');
               },
+              onSubmitted: _applySearch,
               decoration: InputDecoration(
                 isDense: true,
                 prefixIcon: const Icon(Icons.search_rounded),
@@ -221,6 +213,18 @@ class _ChatForwardTargetPickerSheetState
         ],
       ),
     );
+  }
+
+  /// 回车提交或删空时应用关键词；被筛掉的已选项同时取消选中。
+  void _applySearch(String query) {
+    setState(() {
+      _searchQuery = query;
+      if (!_resolveFilteredOptionsByQuery(
+        query,
+      ).any((option) => option.sessionId == _selectedSessionId)) {
+        _selectedSessionId = '';
+      }
+    });
   }
 
   List<ChatForwardTargetOption> _resolveFilteredOptionsByQuery(

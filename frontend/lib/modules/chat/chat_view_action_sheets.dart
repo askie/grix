@@ -56,15 +56,13 @@ bool chatToolbarSelectUsesSheet(int optionCount) =>
 class _ChatSheetSearchField extends StatelessWidget {
   const _ChatSheetSearchField({
     required this.controller,
-    required this.keyword,
-    required this.onChanged,
-    required this.onClear,
+    required this.onSearch,
   });
 
   final TextEditingController controller;
-  final String keyword;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
+
+  /// 回车提交时回调关键词；删空或点叉时回调空串。编辑过程不回调。
+  final ValueChanged<String> onSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -74,7 +72,10 @@ class _ChatSheetSearchField extends StatelessWidget {
       child: TextField(
         key: const Key('chat_sheet_search_field'),
         controller: controller,
-        onChanged: onChanged,
+        onChanged: (value) {
+          if (value.trim().isEmpty) onSearch('');
+        },
+        onSubmitted: (value) => onSearch(value.trim()),
         textInputAction: TextInputAction.search,
         style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
@@ -84,13 +85,19 @@ class _ChatSheetSearchField extends StatelessWidget {
             minWidth: 36,
             minHeight: 36,
           ),
-          suffixIcon: keyword.isEmpty
-              ? null
-              : IconButton(
-                  icon: const Icon(Icons.close, size: 18),
-                  splashRadius: 18,
-                  onPressed: onClear,
-                ),
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    splashRadius: 18,
+                    onPressed: () {
+                      controller.clear();
+                      onSearch('');
+                    },
+                  ),
+          ),
           hintText: 'chat_search_keyword_hint'.tr,
           hintStyle: TextStyle(
             fontSize: 14,
@@ -288,12 +295,7 @@ class _ChatToolbarSelectSheetState extends State<_ChatToolbarSelectSheet> {
             ),
             _ChatSheetSearchField(
               controller: _searchController,
-              keyword: _keyword,
-              onChanged: (value) => setState(() => _keyword = value.trim()),
-              onClear: () {
-                _searchController.clear();
-                setState(() => _keyword = '');
-              },
+              onSearch: (value) => setState(() => _keyword = value),
             ),
             const SizedBox(height: 4),
             Flexible(
@@ -1791,12 +1793,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
               ),
             _ChatSheetSearchField(
               controller: _searchController,
-              keyword: _keyword,
-              onChanged: (value) => setState(() => _keyword = value.trim()),
-              onClear: () {
-                _searchController.clear();
-                setState(() => _keyword = '');
-              },
+              onSearch: (value) => setState(() => _keyword = value),
             ),
             Flexible(
               child: showTabs
@@ -3439,9 +3436,7 @@ void showChatGroupMembersSheet(
                   child: TextField(
                     controller: searchController,
                     onChanged: (v) {
-                      setModalState(
-                        () => keyword = searchController.text.trim(),
-                      );
+                      if (v.trim().isEmpty) setModalState(() => keyword = '');
                     },
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) {
@@ -3973,8 +3968,7 @@ void showChatInviteFriendsSheet(
                   child: TextField(
                     controller: searchController,
                     onChanged: (v) {
-                      final actual = searchController.text.trim();
-                      setModalState(() => keyword = actual);
+                      if (v.trim().isEmpty) setModalState(() => keyword = '');
                     },
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) {
