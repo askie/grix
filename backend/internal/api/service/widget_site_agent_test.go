@@ -246,6 +246,9 @@ func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 	if got := boundTextAgent(first.SessionID); got != 0 {
 		t.Fatalf("text agent = %d, want none", got)
 	}
+	if WidgetTextAgentActive(siteAgentOwner, first.SessionID) {
+		t.Fatal("visitor must be told a human is replying")
+	}
 	if got, ok := ResolveSessionVoiceAgentID(siteAgentOwner, first.SessionID); !ok || got != 2 {
 		t.Fatalf("voice = %d,%v want account default", got, ok)
 	}
@@ -261,8 +264,9 @@ func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); err != nil {
 		t.Fatalf("follow default: %v", err)
 	}
-	if got := boundTextAgent(initAgentVisitor(t, site, "vk_b").SessionID); got != 1 {
-		t.Fatalf("text agent = %d, want account default", got)
+	second := initAgentVisitor(t, site, "vk_b")
+	if got := boundTextAgent(second.SessionID); got != 1 || !WidgetTextAgentActive(siteAgentOwner, second.SessionID) {
+		t.Fatalf("text agent = %d, want active account default", got)
 	}
 	// 账号没有默认文字 agent 时仍可保存，由人工接待
 	store.DB.Model(&model.UserSetting{}).Where("user_id = ?", siteAgentOwner).Update("auto_delegate_agent_id", nil)
@@ -271,5 +275,32 @@ func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 	}
 	if got := boundTextAgent(initAgentVisitor(t, site, "vk_c").SessionID); got != 0 {
 		t.Fatalf("text agent = %d, want none", got)
+	}
+}
+
+// owner 切换为人工后，访客刷新页面不能把 agent 绑回来；重新开启后恢复。
+func TestWidgetSiteAgents_OwnerTakeoverSurvivesVisitorReload(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	site := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	visitor := initAgentVisitor(t, site, "vk_a")
+	if got := boundTextAgent(visitor.SessionID); got != 11 {
+		t.Fatalf("text agent = %d, want 11", got)
+	}
+
+	key := fmt.Sprintf("im:delegate:%s:%d", visitor.SessionID, siteAgentOwner)
+	store.RDB.Del(context.Background(), key)
+	store.DB.Create(&model.DelegationLog{SessionID: visitor.SessionID, UserID: siteAgentOwner, AgentID: 11, Action: "stop"})
+	again := initAgentVisitor(t, site, visitor.VisitorKey)
+	if again.SessionID != visitor.SessionID {
+		t.Fatal("visitor must keep the session")
+	}
+	if got := boundTextAgent(visitor.SessionID); got != 0 {
+		t.Fatalf("text agent = %d, takeover must survive reload", got)
+	}
+
+	store.DB.Create(&model.DelegationLog{SessionID: visitor.SessionID, UserID: siteAgentOwner, AgentID: 11, Action: "start"})
+	initAgentVisitor(t, site, visitor.VisitorKey)
+	if got := boundTextAgent(visitor.SessionID); got != 11 {
+		t.Fatalf("text agent = %d, want 11 after owner restarts", got)
 	}
 }

@@ -148,6 +148,7 @@ func HandleDelegateStart(hub HubInterface, conn ConnInterface, pkt *protocol.Pac
 		MaxConsecutiveReplies: maxConsecutive,
 	}
 	broadcastToUser(hub, ctx, userID, protocol.CmdDelegateAck, ack)
+	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, true)
 }
 
 func HandleDelegateStop(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
@@ -203,6 +204,26 @@ func HandleDelegateStop(hub HubInterface, conn ConnInterface, pkt *protocol.Pack
 		Active:    false,
 	}
 	broadcastToUser(hub, ctx, userID, protocol.CmdDelegateAck, ack)
+	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, false)
+}
+
+// notifyWidgetReceptionChanged 在网站访客会话切换 AI / 人工接待时实时告知访客；其他会话不受影响。
+func notifyWidgetReceptionChanged(hub HubInterface, ctx context.Context, sessionID string, ownerID int64, aiReception bool) {
+	var sessions []model.WidgetSession
+	if err := store.DB.Select("visitor_id").
+		Where("session_id = ? AND owner_user_id = ? AND status = ?", sessionID, ownerID, model.WidgetSessionStatusActive).
+		Limit(1).
+		Find(&sessions).Error; err != nil {
+		logger.L.Warnf("load widget session for reception notice failed session=%s: %v", sessionID, err)
+		return
+	}
+	if len(sessions) == 0 {
+		return
+	}
+	broadcastToUser(hub, ctx, sessions[0].VisitorID, protocol.CmdWidgetReceptionChanged, protocol.WidgetReceptionChangedPayload{
+		SessionID:   sessionID,
+		AIReception: aiReception,
+	})
 }
 
 func publishDelegateStopSignal(sessionID string, ownerID int64) {

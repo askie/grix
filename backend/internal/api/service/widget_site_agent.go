@@ -73,7 +73,11 @@ func validateWidgetSiteTextAgent(userID, agentID int64) error {
 
 // ensureWidgetSiteAutoDelegate 为访客会话登记文字托管：站点指定优先，未指定跟随账号默认。
 // 站点明确不设置时不登记，由 owner 人工接待；指定的 agent 失效时不回退账号默认，避免访客被不相干的 agent 接待。
+// owner 在该会话手动停止过托管（切换为人工）时也不登记，否则访客刷新页面或续期令牌就会切回 agent。
 func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visitorID int64) {
+	if ownerStoppedDelegate(sessionID, site.OwnerUserID) {
+		return
+	}
 	if site.TextAgentID == nil {
 		ensureAutoDelegateForSessionMember(sessionID, visitorID, site.OwnerUserID)
 		return
@@ -87,6 +91,29 @@ func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visi
 		return
 	}
 	startAutoDelegateIfAbsent(sessionID, site.OwnerUserID, *site.TextAgentID)
+}
+
+// ownerStoppedDelegate 判断 owner 对该会话的最近一次托管操作是否为停止。
+func ownerStoppedDelegate(sessionID string, ownerID int64) bool {
+	var logs []model.DelegationLog
+	if err := store.DB.Select("action").
+		Where("session_id = ? AND user_id = ?", sessionID, ownerID).
+		Order("created_at DESC, id DESC").
+		Limit(1).
+		Find(&logs).Error; err != nil {
+		logger.L.Warnf("load last delegation action failed session=%s user=%d: %v", sessionID, ownerID, err)
+		return false
+	}
+	return len(logs) > 0 && logs[0].Action == "stop"
+}
+
+// WidgetTextAgentActive 判断访客会话的文字当前是否由 agent 接待；false 为人工接待。
+func WidgetTextAgentActive(ownerID int64, sessionID string) bool {
+	if store.RDB == nil {
+		return false
+	}
+	agentID, err := store.RDB.HGet(context.Background(), fmt.Sprintf("im:delegate:%s:%d", sessionID, ownerID), "agent_id").Int64()
+	return err == nil && agentID > 0
 }
 
 // VoiceDelegateKey 是会话级语音托管的 redis key（与文字 im:delegate 解耦）。

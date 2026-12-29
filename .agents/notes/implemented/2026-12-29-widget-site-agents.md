@@ -23,6 +23,15 @@ delegate agents, so an owner could not run different agents on different sites.
   them (back to the account default). An unchanged agent is not revalidated, so a stale agent cannot block
   other site edits.
 
+- The visitor page shows who is replying. Each reply is labelled from its origin
+  markers, because a delegated reply carries the owner as sender. The current
+  state comes with the visitor `auth_ack` and `widget_reception_changed`, so a
+  switch by the owner is visible at once and after a reconnect. The AI notice is
+  shown only when AI serves the session or AI content is present.
+- When the owner's last delegation action in a session is a stop, visitor init
+  does not bind an agent again. Otherwise a page reload or token refresh would
+  silently undo the owner's takeover.
+
 ## Alternatives
 
 Rebinding existing text sessions was rejected because the stored binding does

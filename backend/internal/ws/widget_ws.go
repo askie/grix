@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	apiservice "github.com/askie/grix/backend/internal/api/service"
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/clientip"
 	jwtpkg "github.com/askie/grix/backend/internal/pkg/jwt"
@@ -103,7 +104,9 @@ func (s *Server) handleWidgetWS(w http.ResponseWriter, r *http.Request) {
 	conn.SetAuth(wsSession.VisitorID, "widget:"+wsSession.SessionID, deviceID, widgetPlatform)
 	conn.SetWidgetContext(wsSession.OwnerUserID, clientIP)
 	s.hub.Register(conn)
-	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{Code: 0, UserID: wsSession.VisitorID, Msg: "ok"})
+	// 注册连接后再读状态，避免与 owner 切换接待方式交错时漏掉通知
+	aiReception := apiservice.WidgetTextAgentActive(wsSession.OwnerUserID, wsSession.SessionID)
+	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{Code: 0, UserID: wsSession.VisitorID, Msg: "ok", AIReception: &aiReception})
 	_ = wsConn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	logger.L.Infof("call trace: widget ws connected visitor=%d owner=%d session=%s device=%s", wsSession.VisitorID, wsSession.OwnerUserID, wsSession.SessionID, deviceID)
 
