@@ -49,8 +49,13 @@
     .reception { margin:0 auto 0 8px; padding:2px 7px; border-radius:9px; font-size:11px; font-weight:600; line-height:1.4; background:rgba(255,255,255,0.22); white-space:nowrap; flex-shrink:0; }
     .reception:empty { display:none; }
     .human-badge { background: var(--theme-soft); color: var(--theme); }
-    .owner-avatar { width:20px; height:20px; border-radius:50%; object-fit:cover; vertical-align:middle; margin-right:5px; }
-    .reception .owner-avatar { margin-left:-4px; }
+    .peer-avatar { width:20px; height:20px; border-radius:50%; object-fit:cover; vertical-align:middle; margin-right:5px; flex-shrink:0; }
+    .peer-initial { display:inline-block; box-sizing:border-box; line-height:20px; text-align:center; font-size:11px; background:var(--theme); color:#fff; }
+    .reception .peer-avatar { margin-left:-4px; }
+    .reception .peer-initial { background:rgba(255,255,255,0.3); }
+    .peer-name { display:inline-block; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; line-height:1.4; }
+    .reception .peer-name { max-width:26vw; }
+    .ai-tag { margin-left:5px; padding:1px 4px; border-radius:4px; font-size:9px; vertical-align:middle; background:rgba(127,127,127,0.25); }
     .ai-disclaimer {
       text-align: center;
       color: #9ca3af;
@@ -394,9 +399,11 @@
       var reconnectTimer = null;
       var reconnectAttempt = 0;
       var heartbeatTimer = null;
-      var lastPeerKind = null; // 上一条对方消息的来源：'ai' | 'human' | ''（未知）；null 表示上一条是访客自己
+      var lastPeer = null; // 上一条对方消息的来源加 agent 编号；null 表示上一条是访客自己
       var aiDisclaimerEl = null;
       var ownerAvatarUrl = ''; // 站点主人头像，人工接待时展示
+      var agentProfiles = {}; // 接待过本会话的 agent：编号 → { name, avatar_url }
+      var currentAgentId = '';
       var welcomeShown = false;
       var msgList = document.getElementById('msgs');
       var input = document.getElementById('input');
@@ -652,26 +659,67 @@
         aiDisclaimerEl = null;
       }
 
-      // 写入"AI / 人工客服"标签；人工时带上站点主人头像，头像缺失或加载失败则只显示文字
-      function fillKindLabel(el, kind) {
-        el.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
-        if (kind !== 'human' || !/^https?:\/\//i.test(ownerAvatarUrl)) return;
-        var img = document.createElement('img');
-        img.className = 'owner-avatar';
-        img.alt = '';
-        img.referrerPolicy = 'no-referrer';
-        img.onerror = function () { img.remove(); };
-        img.src = ownerAvatarUrl;
-        el.insertBefore(img, el.firstChild);
+      // 写入来源标签：AI 为 agent 头像、名字加"AI"，人工为站点主人头像加"人工客服"。
+      // agent 没有头像或加载失败时显示名字首字；资料未知时只显示文字
+      function fillKindLabel(el, kind, agentId) {
+        el.textContent = '';
+        var agent = kind === 'ai' ? agentProfiles[agentId] : null;
+        var name = agent ? String(agent.name || '').trim() : '';
+        var url = kind === 'human' ? ownerAvatarUrl : (agent && agent.avatar_url);
+        if (/^https?:\/\//i.test(url || '')) {
+          var img = document.createElement('img');
+          img.className = 'peer-avatar';
+          img.alt = '';
+          img.referrerPolicy = 'no-referrer';
+          img.onerror = function () {
+            if (name) img.replaceWith(initialAvatar(name)); else img.remove();
+          };
+          img.src = url;
+          el.appendChild(img);
+        } else if (name) {
+          el.appendChild(initialAvatar(name));
+        }
+        if (name) {
+          var nameEl = document.createElement('span');
+          nameEl.className = 'peer-name';
+          nameEl.textContent = name;
+          el.appendChild(nameEl);
+        }
+        var tag = document.createElement('span');
+        if (name) tag.className = 'ai-tag';
+        tag.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
+        el.appendChild(tag);
+      }
+
+      function initialAvatar(name) {
+        var el = document.createElement('span');
+        el.className = 'peer-avatar peer-initial';
+        el.textContent = Array.from(name)[0].toUpperCase();
+        return el;
+      }
+
+      function rememberAgent(agent) {
+        if (agent && agent.id) agentProfiles[String(agent.id)] = agent;
+      }
+
+      // AI 回复来自哪个 agent；消息没带编号时，仅在接待过的 agent 只有一个时才能确定
+      function agentIdOf(m) {
+        var extra = parseExtra(m);
+        if (extra && extra.agent_id) return String(extra.agent_id);
+        if (extra && extra.speaker_role) return '';
+        var ids = Object.keys(agentProfiles);
+        return ids.length === 1 ? ids[0] : '';
+      }
+
+      function parseExtra(m) {
+        if (typeof m.extra !== 'string') return m.extra;
+        try { return JSON.parse(m.extra); } catch (_) { return null; }
       }
 
       // 判断对方消息来自 AI 还是真人。AI 代接时 sender 仍是站点主人，只能靠服务端写入的来源标记区分。
       function peerKindOf(m) {
         if (Number(m.sender_type) === 2) return 'ai';
-        var extra = m.extra;
-        if (typeof extra === 'string') {
-          try { extra = JSON.parse(extra); } catch (_) { extra = null; }
-        }
+        var extra = parseExtra(m);
         if (!extra) return 'human';
         // 通话转写里真人说的话同样带代接标记，以说话人角色为准
         if (extra.speaker_role) return extra.speaker_role === 'ai_bot' ? 'ai' : 'human';
@@ -679,31 +727,34 @@
       }
 
       // 更新接待方式。首次只显示状态；对话中途变化（含断线期间）时在聊天区提示访客
-      function setReception(aiReception) {
+      function setReception(aiReception, agentId) {
         if (typeof aiReception !== 'boolean') return;
         var next = aiReception ? 'ai' : 'human';
+        currentAgentId = aiReception ? String(agentId || '') : '';
+        if (receptionEl) fillKindLabel(receptionEl, next, currentAgentId);
         if (next === reception) return;
         var switched = reception !== '';
         reception = next;
-        if (receptionEl) fillKindLabel(receptionEl, next);
         if (next === 'human') removeAiDisclaimer();
         if (switched) {
           append(t(next === 'ai' ? 'switched_to_ai' : 'switched_to_human'), false, { system: true });
-          lastPeerKind = null; // 切换后的第一条回复重新标注来源
+          lastPeer = null; // 切换后的第一条回复重新标注来源
           if (next === 'ai') appendAiDisclaimerOnce();
         }
       }
 
-      // opts.kind：对方消息的来源，'ai' | 'human'；连续同来源只标一次，AI 与人工切换时重新标注
+      // opts.kind：对方消息的来源，'ai' | 'human'；opts.agentId：AI 回复的 agent。
+      // 连续同来源只标一次，AI 与人工切换或换了 agent 时重新标注
       function append(text, mine, opts) {
         if (!text) return;
         opts = opts || {};
         var isSystem = !!opts.system;
         var kind = opts.kind || '';
-        if (!isSystem && !mine && kind && kind !== lastPeerKind) {
+        var peer = kind + ':' + (opts.agentId || '');
+        if (!isSystem && !mine && kind && peer !== lastPeer) {
           var badge = document.createElement('div');
           badge.className = kind === 'ai' ? 'ai-badge' : 'ai-badge human-badge';
-          fillKindLabel(badge, kind);
+          fillKindLabel(badge, kind, opts.agentId);
           msgList.appendChild(badge);
         }
         var el = document.createElement('div');
@@ -726,7 +777,7 @@
         }
         msgList.appendChild(el);
         if (!isSystem) {
-          lastPeerKind = mine ? null : kind;
+          lastPeer = mine ? null : peer;
         }
         msgList.scrollTop = msgList.scrollHeight;
       }
@@ -744,7 +795,7 @@
         var kind = mine ? '' : peerKindOf(m);
         // 人工接待期间不提示，历史里的 AI 回复仍逐条标注来源
         if (kind === 'ai') appendAiDisclaimerOnce();
-        append(m.content, mine, { kind: kind });
+        append(m.content, mine, { kind: kind, agentId: kind === 'ai' ? agentIdOf(m) : '' });
       }
 
       function sendPacket(cmd, payload) {
@@ -807,12 +858,13 @@
               setStatus(t('status_online'));
               if (callBtn && cfg && cfg.voice_enabled) callBtn.style.display = 'inline-block';
               ownerAvatarUrl = String(packet.payload.owner_avatar_url || '');
-              setReception(packet.payload.ai_reception);
+              (packet.payload.ai_agents || []).forEach(rememberAgent);
+              setReception(packet.payload.ai_reception, packet.payload.ai_agent_id);
               syncCursor = '0';
               sendPacket('pull_sync', { last_inbox_seq: '0' });
               if (cfg.welcome && !welcomeShown) {
                 welcomeShown = true;
-                append(cfg.welcome, false, { kind: reception });
+                append(cfg.welcome, false, { kind: reception, agentId: currentAgentId });
               }
               if (reception === 'ai') appendAiDisclaimerOnce();
             } else {
@@ -840,7 +892,10 @@
           }
           if (packet.cmd === 'widget_reception_changed') {
             var rp = packet.payload || {};
-            if (rp.session_id === cfg.session_id) setReception(rp.ai_reception);
+            if (rp.session_id === cfg.session_id) {
+              rememberAgent(rp.ai_agent);
+              setReception(rp.ai_reception, rp.ai_agent && rp.ai_agent.id);
+            }
             return;
           }
           if (packet.cmd === 'pull_sync_resp') {

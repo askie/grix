@@ -201,13 +201,42 @@ func lastDelegateAction(sessionID string, ownerID int64) string {
 	return logs[0].Action
 }
 
-// WidgetTextAgentActive 判断访客会话的文字当前是否由 agent 接待；false 为人工接待。
-func WidgetTextAgentActive(ownerID int64, sessionID string) bool {
+// WidgetTextAgentID 返回访客会话当前接待文字的 agent；0 为人工接待。
+func WidgetTextAgentID(ownerID int64, sessionID string) int64 {
 	if store.RDB == nil {
-		return false
+		return 0
 	}
 	agentID, err := store.RDB.HGet(context.Background(), fmt.Sprintf("im:delegate:%s:%d", sessionID, ownerID), "agent_id").Int64()
-	return err == nil && agentID > 0
+	if err != nil || agentID < 0 {
+		return 0
+	}
+	return agentID
+}
+
+// WidgetAgentProfiles 返回接待过该访客会话的 agent 的公开资料，供访客页面给历史回复标注来源。
+func WidgetAgentProfiles(ownerID int64, sessionID string, currentAgentID int64) []protocol.WidgetAgentProfile {
+	var ids []int64
+	if err := store.DB.Model(&model.DelegationLog{}).
+		Where("session_id = ? AND user_id = ? AND agent_id > 0", sessionID, ownerID).
+		Distinct().Pluck("agent_id", &ids).Error; err != nil {
+		logger.L.Warnf("load widget session agents failed session=%s: %v", sessionID, err)
+	}
+	if currentAgentID > 0 {
+		ids = append(ids, currentAgentID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var agents []model.Agent
+	if err := store.DB.Select("id", "agent_name", "avatar_url").Where("id IN ?", ids).Order("id").Find(&agents).Error; err != nil {
+		logger.L.Warnf("load widget agent profiles failed session=%s: %v", sessionID, err)
+		return nil
+	}
+	profiles := make([]protocol.WidgetAgentProfile, 0, len(agents))
+	for _, agent := range agents {
+		profiles = append(profiles, protocol.WidgetAgentProfile{ID: agent.ID, Name: agent.AgentName, AvatarURL: agent.AvatarURL})
+	}
+	return profiles
 }
 
 // VoiceDelegateKey 是会话级语音托管的 redis key（与文字 im:delegate 解耦）。

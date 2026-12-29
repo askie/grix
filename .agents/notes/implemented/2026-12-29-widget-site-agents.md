@@ -32,7 +32,9 @@ delegate agents, so an owner could not run different agents on different sites.
   state comes with the visitor `auth_ack` and `widget_reception_changed`, so a
   switch by the owner is visible at once and after a reconnect. The AI notice is
   shown only while AI serves the session; older AI replies keep their label.
-  While a human serves, the page shows the owner's avatar.
+  While a human serves, the page shows the owner's avatar. AI replies show the
+  agent's name and avatar. `auth_ack` lists every agent logged for the session,
+  so replies of an agent that was replaced keep that agent's identity.
 - When the owner's last delegation action in a session is a stop, visitor init
   does not bind an agent again. Otherwise a page reload or token refresh would
   silently undo the owner's takeover.

@@ -105,8 +105,15 @@ func (s *Server) handleWidgetWS(w http.ResponseWriter, r *http.Request) {
 	conn.SetWidgetContext(wsSession.OwnerUserID, clientIP)
 	s.hub.Register(conn)
 	// 注册连接后再读状态，避免与 owner 切换接待方式交错时漏掉通知
-	aiReception := apiservice.WidgetTextAgentActive(wsSession.OwnerUserID, wsSession.SessionID)
-	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{Code: 0, UserID: wsSession.VisitorID, Msg: "ok", AIReception: &aiReception, OwnerAvatarURL: widgetOwnerAvatarURL(wsSession.OwnerUserID)})
+	agentID := apiservice.WidgetTextAgentID(wsSession.OwnerUserID, wsSession.SessionID)
+	aiReception := agentID > 0
+	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{
+		Code: 0, UserID: wsSession.VisitorID, Msg: "ok",
+		AIReception:    &aiReception,
+		OwnerAvatarURL: widgetOwnerAvatarURL(wsSession.OwnerUserID),
+		AIAgentID:      agentID,
+		AIAgents:       apiservice.WidgetAgentProfiles(wsSession.OwnerUserID, wsSession.SessionID, agentID),
+	})
 	_ = wsConn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	logger.L.Infof("call trace: widget ws connected visitor=%d owner=%d session=%s device=%s", wsSession.VisitorID, wsSession.OwnerUserID, wsSession.SessionID, deviceID)
 
