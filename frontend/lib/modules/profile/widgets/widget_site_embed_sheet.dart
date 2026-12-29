@@ -8,6 +8,7 @@ import '../../../data/providers/session_service.dart';
 import '../../../shared/utils/app_external_links.dart';
 import '../../../shared/utils/toast_util.dart';
 import '../../../shared/widgets/multi_locale_text_field.dart';
+import 'widget_site_agent_summary.dart';
 
 @immutable
 class WidgetSdkDocLink {
@@ -129,139 +130,173 @@ class _WidgetSiteEmbedSheetState extends State<WidgetSiteEmbedSheet> {
               ],
             ),
             const SizedBox(height: 10),
-            Text(
-              'settings_widget_sites_site_key'.trParams({'key': site.siteKey}),
-            ),
-            const SizedBox(height: 12),
-            Text('settings_widget_sites_locale_label'.tr),
-            const SizedBox(height: 6),
-            InputDecorator(
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String?>(
-                  value: _localeCode,
-                  isExpanded: true,
-                  items: [
-                    DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text(
-                        'settings_widget_sites_locale_follow_browser'.tr,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+            // 小屏放不下时只滚动中间内容，标题和底部操作始终可见。
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'settings_widget_sites_site_key'.trParams({
+                        'key': site.siteKey,
+                      }),
                     ),
-                    for (final entry in LocaleService.supportedLocales)
-                      DropdownMenuItem<String?>(
-                        value: localeCodeOf(entry.locale),
-                        child: Text(
-                          '${entry.nativeLabel} (${localeCodeOf(entry.locale)})',
-                          overflow: TextOverflow.ellipsis,
+                    const SizedBox(height: 12),
+                    WidgetSiteAgentSummary(site: site),
+                    const SizedBox(height: 12),
+                    Text('settings_widget_sites_locale_label'.tr),
+                    const SizedBox(height: 6),
+                    InputDecorator(
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
                         ),
                       ),
-                  ],
-                  onChanged: (value) => setState(() => _localeCode = value),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text('settings_widget_sites_embed_script'.tr),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: SelectableText(_embedCode),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              key: const ValueKey('widget_app_integration_section'),
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'settings_widget_sites_app_integration_title'.tr,
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'settings_widget_sites_app_integration_desc'.tr,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  if (site.allowedApps.isEmpty) ...[
-                    const SizedBox(height: 8),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String?>(
+                          value: _localeCode,
+                          isExpanded: true,
+                          items: [
+                            DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text(
+                                'settings_widget_sites_locale_follow_browser'
+                                    .tr,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            for (final entry in LocaleService.supportedLocales)
+                              DropdownMenuItem<String?>(
+                                value: localeCodeOf(entry.locale),
+                                child: Text(
+                                  '${entry.nativeLabel} (${localeCodeOf(entry.locale)})',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                          ],
+                          onChanged: (value) =>
+                              setState(() => _localeCode = value),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text('settings_widget_sites_embed_script'.tr),
+                    const SizedBox(height: 6),
                     Container(
                       width: double.infinity,
-                      padding: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.errorContainer
-                            .withValues(alpha: 0.45),
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
                         borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Row(
+                      child: SelectableText(_embedCode),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      key: const ValueKey('widget_app_integration_section'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.outlineVariant,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              'settings_widget_sites_apps_missing'.tr,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
+                          Text(
+                            'settings_widget_sites_app_integration_title'.tr,
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
-                          TextButton(
-                            key: const ValueKey('widget_apps_configure_button'),
-                            onPressed: _openEditForAppAllowlist,
-                            child: Text(
-                              'settings_widget_sites_apps_configure'.tr,
+                          const SizedBox(height: 6),
+                          Text(
+                            'settings_widget_sites_app_integration_desc'.tr,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          if (site.allowedApps.isEmpty) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .errorContainer
+                                    .withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'settings_widget_sites_apps_missing'.tr,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: const ValueKey(
+                                      'widget_apps_configure_button',
+                                    ),
+                                    onPressed: _openEditForAppAllowlist,
+                                    child: Text(
+                                      'settings_widget_sites_apps_configure'.tr,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
+                          ],
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              OutlinedButton.icon(
+                                key: const ValueKey(
+                                  'widget_copy_site_key_button',
+                                ),
+                                onPressed: _copySiteKey,
+                                icon: const Icon(Icons.copy_rounded, size: 16),
+                                label: Text(
+                                  'settings_widget_sites_copy_site_key'.tr,
+                                ),
+                              ),
+                              for (final link in widgetSdkDocLinks)
+                                TextButton.icon(
+                                  key: ValueKey(
+                                    'widget_sdk_link_${link.platform}',
+                                  ),
+                                  onPressed: () async {
+                                    await AppExternalLinks.open(link.url);
+                                  },
+                                  icon: Icon(link.icon, size: 16),
+                                  label: Text(link.label),
+                                ),
+                            ],
                           ),
                         ],
                       ),
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        key: const ValueKey('widget_copy_site_key_button'),
-                        onPressed: _copySiteKey,
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: Text('settings_widget_sites_copy_site_key'.tr),
-                      ),
-                      for (final link in widgetSdkDocLinks)
-                        TextButton.icon(
-                          key: ValueKey('widget_sdk_link_${link.platform}'),
-                          onPressed: () async {
-                            await AppExternalLinks.open(link.url);
-                          },
-                          icon: Icon(link.icon, size: 16),
-                          label: Text(link.label),
-                        ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            // 多数语言的按钮文案较长，一行放不下时换行。
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
@@ -277,7 +312,6 @@ class _WidgetSiteEmbedSheetState extends State<WidgetSiteEmbedSheet> {
                   },
                   child: Text('settings_widget_sites_copy_script'.tr),
                 ),
-                const SizedBox(width: 8),
                 TextButton(
                   onPressed: () async {
                     final result = await _sessionService.rotateWidgetSiteSecret(
@@ -301,7 +335,6 @@ class _WidgetSiteEmbedSheetState extends State<WidgetSiteEmbedSheet> {
                   },
                   child: Text('settings_widget_sites_rotate_secret'.tr),
                 ),
-                const Spacer(),
                 TextButton(
                   onPressed: () {
                     Navigator.of(context).pop();

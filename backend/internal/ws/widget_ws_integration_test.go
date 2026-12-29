@@ -40,6 +40,9 @@ func TestWidgetWSAuthSuccessAndRejectsUnsupportedCmd(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("seed widget session error: %v", err)
 	}
+	if err := store.DB.Create(&model.User{ID: 9101, Username: "widget-owner", AvatarURL: "https://cdn.example.com/a.jpg"}).Error; err != nil {
+		t.Fatalf("seed owner error: %v", err)
+	}
 	token, _, err := jwtpkg.GenerateWidgetAccessToken(9001, "widget-session-1", 9201, 9101, nil)
 	if err != nil {
 		t.Fatalf("GenerateWidgetAccessToken() error = %v", err)
@@ -77,6 +80,9 @@ func TestWidgetWSAuthSuccessAndRejectsUnsupportedCmd(t *testing.T) {
 	}
 	if authAckPayload.AIReception == nil || *authAckPayload.AIReception {
 		t.Fatalf("visitor without a delegated agent must see human reception, payload=%+v", authAckPayload)
+	}
+	if authAckPayload.OwnerAvatarURL != "https://cdn.example.com/a.jpg" {
+		t.Fatalf("owner avatar = %q", authAckPayload.OwnerAvatarURL)
 	}
 
 	if err := conn.WriteJSON(protocol.Packet{Cmd: protocol.CmdSessionRead, Seq: 2, Payload: json.RawMessage(`{"session_id":"widget-session-1"}`)}); err != nil {

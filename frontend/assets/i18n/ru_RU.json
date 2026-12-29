@@ -870,7 +870,7 @@
   "settings_widget_sites_agent_follow_default": "Как в настройках аккаунта",
   "settings_widget_sites_voice_off": "Не задан (голос отключён)",
   "settings_widget_sites_text_off": "Не задан (отвечаете вы)",
-  "settings_widget_sites_text_agent_hint": "Изменения действуют только для новых чатов с посетителями",
+  "settings_widget_sites_text_agent_hint": "Другой агент действует только для новых чатов. Вариант без агента передаёт вам и существующие чаты, кроме тех, где вы сами включили агента",
   "settings_widget_sites_voice_agent_hint": "У голосового агента должно быть включено «Разрешить звонки посетителей»",
   "settings_widget_sites_agent_unavailable": "Выбранный агент больше недоступен. Выберите другого",
   "settings_widget_sites_cancel": "Отмена",

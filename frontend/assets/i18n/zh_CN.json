@@ -832,7 +832,7 @@
   "settings_widget_sites_agent_follow_default": "跟随账号默认",
   "settings_widget_sites_voice_off": "不设置（关闭语音客服）",
   "settings_widget_sites_text_off": "不设置（由人工接待）",
-  "settings_widget_sites_text_agent_hint": "更改后仅对新访客会话生效",
+  "settings_widget_sites_text_agent_hint": "更换 Agent 只对新会话生效；改为“不设置”会让已有会话也转为人工，你在会话里手动开启的除外",
   "settings_widget_sites_voice_agent_hint": "需在该语音 Agent 设置中开启“允许访客/客服通话”",
   "settings_widget_sites_agent_unavailable": "所选 Agent 已失效，请重新选择",
   "settings_widget_sites_cancel": "取消",

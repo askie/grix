@@ -106,7 +106,7 @@ func (s *Server) handleWidgetWS(w http.ResponseWriter, r *http.Request) {
 	s.hub.Register(conn)
 	// 注册连接后再读状态，避免与 owner 切换接待方式交错时漏掉通知
 	aiReception := apiservice.WidgetTextAgentActive(wsSession.OwnerUserID, wsSession.SessionID)
-	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{Code: 0, UserID: wsSession.VisitorID, Msg: "ok", AIReception: &aiReception})
+	conn.SendPayload(protocol.CmdAuthAck, firstPkt.Seq, protocol.AuthAckPayload{Code: 0, UserID: wsSession.VisitorID, Msg: "ok", AIReception: &aiReception, OwnerAvatarURL: widgetOwnerAvatarURL(wsSession.OwnerUserID)})
 	_ = wsConn.SetReadDeadline(time.Now().Add(90 * time.Second))
 	logger.L.Infof("call trace: widget ws connected visitor=%d owner=%d session=%s device=%s", wsSession.VisitorID, wsSession.OwnerUserID, wsSession.SessionID, deviceID)
 
@@ -154,6 +154,19 @@ func (s *Server) handleWidgetWS(w http.ResponseWriter, r *http.Request) {
 			handler.HandleCallClientDiag(s.hub, conn, &pkt)
 		}
 	}
+}
+
+// widgetOwnerAvatarURL 取站点主人头像；取不到时访客页面只显示文字标签。
+func widgetOwnerAvatarURL(ownerID int64) string {
+	var users []model.User
+	if err := store.DB.Select("avatar_url").Where("id = ?", ownerID).Limit(1).Find(&users).Error; err != nil {
+		logger.L.Warnf("load widget owner avatar failed owner=%d: %v", ownerID, err)
+		return ""
+	}
+	if len(users) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(users[0].AvatarURL)
 }
 
 func sendWidgetAuthFailure(conn *Conn, seq int64, msg string) {

@@ -258,6 +258,9 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 	site.VoiceAgentID = voiceAgentID
 	site.Status = in.Status
 	site.UpdatedAt = now
+	if textAgentID != nil && *textAgentID == widgetSiteAgentOff {
+		handOverWidgetSiteToOwner(&site)
+	}
 	dto := buildWidgetSiteDTO(site, origins, apps, in.DisplayConfig)
 	return &dto, nil
 }

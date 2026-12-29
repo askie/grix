@@ -870,7 +870,7 @@
   "settings_widget_sites_agent_follow_default": "アカウントの既定に従う",
   "settings_widget_sites_voice_off": "設定しない（音声オフ）",
   "settings_widget_sites_text_off": "設定しない（自分で対応）",
-  "settings_widget_sites_text_agent_hint": "変更は新しい訪問者チャットにのみ適用されます",
+  "settings_widget_sites_text_agent_hint": "エージェントの変更は新しいチャットにのみ適用されます。「なし」にすると、自分で有効にした場合を除き、既存のチャットも担当者対応に切り替わります",
   "settings_widget_sites_voice_agent_hint": "音声エージェントの「訪問者/顧客の通話を許可」をオンにする必要があります",
   "settings_widget_sites_agent_unavailable": "選択したエージェントは利用できません。選び直してください",
   "settings_widget_sites_cancel": "キャンセル",

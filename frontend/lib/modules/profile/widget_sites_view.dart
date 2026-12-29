@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../data/providers/agent_service.dart';
 import '../../data/providers/session_service.dart';
+import '../../data/providers/user_settings_service.dart';
 import '../../shared/utils/toast_util.dart';
 import '../../shared/widgets/app_dialog_style.dart';
+import 'widgets/widget_site_agent_summary.dart';
 import 'widgets/widget_site_embed_sheet.dart';
 import 'widgets/widget_site_form_dialog.dart';
 
@@ -23,6 +28,17 @@ class _WidgetSitesViewState extends State<WidgetSitesView> {
   void initState() {
     super.initState();
     _loadSites();
+    _loadAgentNames();
+  }
+
+  /// 站点只存 agent ID，名称与账号默认另取；失败不影响站点列表。
+  void _loadAgentNames() {
+    if (Get.isRegistered<AgentService>()) {
+      unawaited(Get.find<AgentService>().loadAgents());
+    }
+    if (Get.isRegistered<UserSettingsService>()) {
+      unawaited(Get.find<UserSettingsService>().ensureSyncedWithCurrentUser());
+    }
   }
 
   Future<void> _loadSites() async {
@@ -204,10 +220,17 @@ class _WidgetSitesViewState extends State<WidgetSitesView> {
                     type: MaterialType.transparency,
                     child: ListTile(
                       title: Text(site.siteName),
-                      subtitle: Text(
-                        '${allowTargets.join(", ")}\nkey: ${site.siteKey}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                      subtitle: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${allowTargets.join(", ")}\nkey: ${site.siteKey}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          const SizedBox(height: 4),
+                          WidgetSiteAgentSummary(site: site),
+                        ],
                       ),
                       isThreeLine: true,
                       trailing: Row(

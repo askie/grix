@@ -49,6 +49,8 @@
     .reception { margin:0 auto 0 8px; padding:2px 7px; border-radius:9px; font-size:11px; font-weight:600; line-height:1.4; background:rgba(255,255,255,0.22); white-space:nowrap; flex-shrink:0; }
     .reception:empty { display:none; }
     .human-badge { background: var(--theme-soft); color: var(--theme); }
+    .owner-avatar { width:20px; height:20px; border-radius:50%; object-fit:cover; vertical-align:middle; margin-right:5px; }
+    .reception .owner-avatar { margin-left:-4px; }
     .ai-disclaimer {
       text-align: center;
       color: #9ca3af;
@@ -393,7 +395,8 @@
       var reconnectAttempt = 0;
       var heartbeatTimer = null;
       var lastPeerKind = null; // 上一条对方消息的来源：'ai' | 'human' | ''（未知）；null 表示上一条是访客自己
-      var aiDisclaimerShown = false;
+      var aiDisclaimerEl = null;
+      var ownerAvatarUrl = ''; // 站点主人头像，人工接待时展示
       var welcomeShown = false;
       var msgList = document.getElementById('msgs');
       var input = document.getElementById('input');
@@ -636,13 +639,30 @@
       }
 
       function appendAiDisclaimerOnce() {
-        if (aiDisclaimerShown || !msgList) return;
-        aiDisclaimerShown = true;
-        var el = document.createElement('div');
-        el.className = 'ai-disclaimer';
-        el.textContent = t('ai_disclaimer');
-        msgList.appendChild(el);
+        if (aiDisclaimerEl || !msgList || reception === 'human') return;
+        aiDisclaimerEl = document.createElement('div');
+        aiDisclaimerEl.className = 'ai-disclaimer';
+        aiDisclaimerEl.textContent = t('ai_disclaimer');
+        msgList.appendChild(aiDisclaimerEl);
         msgList.scrollTop = msgList.scrollHeight;
+      }
+
+      function removeAiDisclaimer() {
+        if (aiDisclaimerEl) aiDisclaimerEl.remove();
+        aiDisclaimerEl = null;
+      }
+
+      // 写入"AI / 人工客服"标签；人工时带上站点主人头像，头像缺失或加载失败则只显示文字
+      function fillKindLabel(el, kind) {
+        el.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
+        if (kind !== 'human' || !/^https?:\/\//i.test(ownerAvatarUrl)) return;
+        var img = document.createElement('img');
+        img.className = 'owner-avatar';
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = function () { img.remove(); };
+        img.src = ownerAvatarUrl;
+        el.insertBefore(img, el.firstChild);
       }
 
       // 判断对方消息来自 AI 还是真人。AI 代接时 sender 仍是站点主人，只能靠服务端写入的来源标记区分。
@@ -665,7 +685,8 @@
         if (next === reception) return;
         var switched = reception !== '';
         reception = next;
-        if (receptionEl) receptionEl.textContent = t(next === 'ai' ? 'ai_badge' : 'human_badge');
+        if (receptionEl) fillKindLabel(receptionEl, next);
+        if (next === 'human') removeAiDisclaimer();
         if (switched) {
           append(t(next === 'ai' ? 'switched_to_ai' : 'switched_to_human'), false, { system: true });
           lastPeerKind = null; // 切换后的第一条回复重新标注来源
@@ -682,7 +703,7 @@
         if (!isSystem && !mine && kind && kind !== lastPeerKind) {
           var badge = document.createElement('div');
           badge.className = kind === 'ai' ? 'ai-badge' : 'ai-badge human-badge';
-          badge.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
+          fillKindLabel(badge, kind);
           msgList.appendChild(badge);
         }
         var el = document.createElement('div');
@@ -721,7 +742,7 @@
           shownMsgIds[msgId] = true;
         }
         var kind = mine ? '' : peerKindOf(m);
-        // 人工接待不提示；一旦出现 AI 内容（含历史消息、语音转写）就补上提示
+        // 人工接待期间不提示，历史里的 AI 回复仍逐条标注来源
         if (kind === 'ai') appendAiDisclaimerOnce();
         append(m.content, mine, { kind: kind });
       }
@@ -785,6 +806,7 @@
             if (packet.payload && packet.payload.code === 0) {
               setStatus(t('status_online'));
               if (callBtn && cfg && cfg.voice_enabled) callBtn.style.display = 'inline-block';
+              ownerAvatarUrl = String(packet.payload.owner_avatar_url || '');
               setReception(packet.payload.ai_reception);
               syncCursor = '0';
               sendPacket('pull_sync', { last_inbox_seq: '0' });
