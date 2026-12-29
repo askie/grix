@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "Agent texte",
   "settings_widget_sites_voice_agent": "Agent vocal",
   "settings_widget_sites_agent_follow_default": "Utiliser la valeur par défaut du compte",
+  "settings_widget_sites_voice_off": "Aucun (voix désactivée)",
+  "settings_widget_sites_text_agent_required": "Choisissez un agent texte ou définissez d'abord celui par défaut du compte",
   "settings_widget_sites_text_agent_hint": "Les modifications ne s'appliquent qu'aux nouvelles discussions",
   "settings_widget_sites_voice_agent_hint": "« Autoriser les appels visiteurs/clients » doit être activé pour cet agent vocal",
   "settings_widget_sites_agent_unavailable": "L'agent sélectionné n'est plus disponible. Choisissez-en un autre",

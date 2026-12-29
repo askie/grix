@@ -830,6 +830,8 @@
   "settings_widget_sites_text_agent": "文字 Agent",
   "settings_widget_sites_voice_agent": "语音 Agent",
   "settings_widget_sites_agent_follow_default": "跟随账号默认",
+  "settings_widget_sites_voice_off": "不设置（关闭语音客服）",
+  "settings_widget_sites_text_agent_required": "请选择文字 Agent，或先设置账号默认的文字托管",
   "settings_widget_sites_text_agent_hint": "更改后仅对新访客会话生效",
   "settings_widget_sites_voice_agent_hint": "需在该语音 Agent 设置中开启“允许访客/客服通话”",
   "settings_widget_sites_agent_unavailable": "所选 Agent 已失效，请重新选择",

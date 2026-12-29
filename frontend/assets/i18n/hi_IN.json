@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "टेक्स्ट एजेंट",
   "settings_widget_sites_voice_agent": "वॉइस एजेंट",
   "settings_widget_sites_agent_follow_default": "खाते का डिफ़ॉल्ट उपयोग करें",
+  "settings_widget_sites_voice_off": "कोई नहीं (वॉइस बंद)",
+  "settings_widget_sites_text_agent_required": "टेक्स्ट एजेंट चुनें या पहले खाते का डिफ़ॉल्ट सेट करें",
   "settings_widget_sites_text_agent_hint": "बदलाव केवल नई विज़िटर चैट पर लागू होंगे",
   "settings_widget_sites_voice_agent_hint": "वॉइस एजेंट में \"विज़िटर/ग्राहक कॉल की अनुमति दें\" चालू होना चाहिए",
   "settings_widget_sites_agent_unavailable": "चुना गया एजेंट अब उपलब्ध नहीं है। दूसरा चुनें",

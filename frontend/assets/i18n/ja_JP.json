@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "テキストエージェント",
   "settings_widget_sites_voice_agent": "音声エージェント",
   "settings_widget_sites_agent_follow_default": "アカウントの既定に従う",
+  "settings_widget_sites_voice_off": "設定しない（音声オフ）",
+  "settings_widget_sites_text_agent_required": "テキストエージェントを選択するか、先にアカウントの既定を設定してください",
   "settings_widget_sites_text_agent_hint": "変更は新しい訪問者チャットにのみ適用されます",
   "settings_widget_sites_voice_agent_hint": "音声エージェントの「訪問者/顧客の通話を許可」をオンにする必要があります",
   "settings_widget_sites_agent_unavailable": "選択したエージェントは利用できません。選び直してください",

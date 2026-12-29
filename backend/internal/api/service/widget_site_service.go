@@ -138,11 +138,11 @@ func WidgetSiteCreate(in WidgetSiteCreateInput) (*WidgetSiteCreateResp, error) {
 		return nil, err
 	}
 
-	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.TextAgentID, validateWidgetSiteTextAgent)
+	textAgentID, err := resolveWidgetSiteTextAgent(in.OwnerUserID, nil, in.TextAgentID)
 	if err != nil {
 		return nil, err
 	}
-	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
+	voiceAgentID, err := resolveWidgetSiteVoiceAgent(in.OwnerUserID, nil, in.VoiceAgentID)
 	if err != nil {
 		return nil, err
 	}
@@ -217,11 +217,11 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 		return nil, err
 	}
 
-	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.TextAgentID, in.TextAgentID, validateWidgetSiteTextAgent)
+	textAgentID, err := resolveWidgetSiteTextAgent(in.OwnerUserID, site.TextAgentID, in.TextAgentID)
 	if err != nil {
 		return nil, err
 	}
-	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.VoiceAgentID, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
+	voiceAgentID, err := resolveWidgetSiteVoiceAgent(in.OwnerUserID, site.VoiceAgentID, in.VoiceAgentID)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +486,7 @@ func buildWidgetSiteDTO(site model.WidgetSite, origins, apps []string, dcfg Widg
 		VoiceAgentID:   site.VoiceAgentID,
 		TextAgentUnavailable: site.TextAgentID != nil &&
 			validateWidgetSiteTextAgent(site.OwnerUserID, *site.TextAgentID) != nil,
-		VoiceAgentUnavailable: site.VoiceAgentID != nil &&
+		VoiceAgentUnavailable: site.VoiceAgentID != nil && *site.VoiceAgentID != widgetSiteVoiceOff &&
 			validateVoiceAutoDelegateAgent(site.OwnerUserID, *site.VoiceAgentID) != nil,
 		Status:    site.Status,
 		CreatedAt: site.CreatedAt.Unix(),
