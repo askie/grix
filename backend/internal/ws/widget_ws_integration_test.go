@@ -75,6 +75,9 @@ func TestWidgetWSAuthSuccessAndRejectsUnsupportedCmd(t *testing.T) {
 	if authAckPayload.Code != 0 {
 		t.Fatalf("auth should success, payload=%+v", authAckPayload)
 	}
+	if authAckPayload.AIReception == nil || *authAckPayload.AIReception {
+		t.Fatalf("visitor without a delegated agent must see human reception, payload=%+v", authAckPayload)
+	}
 
 	if err := conn.WriteJSON(protocol.Packet{Cmd: protocol.CmdSessionRead, Seq: 2, Payload: json.RawMessage(`{"session_id":"widget-session-1"}`)}); err != nil {
 		t.Fatalf("write unsupported cmd error: %v", err)

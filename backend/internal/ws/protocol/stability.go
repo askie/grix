@@ -193,7 +193,8 @@ var CmdStability = map[string]Stability{
 	CmdAgentConnectorAdminResp: StabilityBeta,
 
 	// Widget
-	CmdWidgetSessionClosed: StabilityBeta,
+	CmdWidgetSessionClosed:    StabilityBeta,
+	CmdWidgetReceptionChanged: StabilityBeta,
 
 	// 已废弃
 	CmdAgentDeliveryError: StabilityDeprecated, // 由 agent_delivery_status(failed) 替代

@@ -26,7 +26,7 @@ type WidgetSite struct {
 	FirstOrigin   string         `gorm:"size:255;not null;default:''" json:"first_origin"`
 	DisplayConfig datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'" json:"display_config"`
 	// TextAgentID / VoiceAgentID 是站点级接待 agent；nil 表示跟随 owner 账号级默认。
-	// VoiceAgentID 为 0 表示明确不设置语音客服，不继承账号默认。
+	// 0 表示明确不设置且不继承账号默认：文字由人工接待，语音关闭。
 	TextAgentID  *int64    `gorm:"column:text_agent_id" json:"text_agent_id,string,omitempty"`
 	VoiceAgentID *int64    `gorm:"column:voice_agent_id" json:"voice_agent_id,string,omitempty"`
 	Status       int16     `gorm:"not null;default:1;index:idx_widget_sites_owner_status_updated,priority:2" json:"status"`

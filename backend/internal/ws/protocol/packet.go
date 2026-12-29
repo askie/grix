@@ -151,6 +151,7 @@ const (
 	CmdRelayStateSyncResult         = "relay_state_sync_result"
 	CmdRelayStateReport             = "relay_state_report"
 	CmdWidgetSessionClosed          = "widget_session_closed"
+	CmdWidgetReceptionChanged       = "widget_reception_changed"
 )
 
 func IsLegacyDurablePush(cmd string) bool {
@@ -269,6 +270,8 @@ type AuthAckPayload struct {
 	AckPolicy      *AckPolicyPayload `json:"ack_policy,omitempty"`
 	Capabilities   []string          `json:"capabilities,omitempty"`
 	ActiveSync     string            `json:"active_sync,omitempty"`
+	// AIReception 仅对网站访客下发：文字当前由 agent 接待为 true，人工接待为 false。
+	AIReception *bool `json:"ai_reception,omitempty"`
 }
 
 type SyncResumePayload struct {
@@ -1324,6 +1327,13 @@ type AgentCreateFolderRespPayload struct {
 type WidgetSessionClosedPayload struct {
 	SessionID string `json:"session_id"`
 	Reason    string `json:"reason,omitempty"`
+}
+
+// WidgetReceptionChangedPayload notifies a widget visitor that the owner switched
+// the conversation between the AI agent and human support.
+type WidgetReceptionChangedPayload struct {
+	SessionID   string `json:"session_id"`
+	AIReception bool   `json:"ai_reception"`
 }
 
 // AgentSessionBindingsListPayload is the client→server session bindings list request.

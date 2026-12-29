@@ -396,3 +396,48 @@ func TestHandleDelegateStartStopSessionScoped(t *testing.T) {
 		t.Fatalf("stop ack mismatch: session=%s active=%v", lastAck.SessionID, lastAck.Active)
 	}
 }
+
+// 网站访客会话切换 AI / 人工接待时，访客实时收到通知；普通会话的对端不受影响。
+func TestHandleDelegateSwitchNotifiesWidgetVisitor(t *testing.T) {
+	cleanup := setupSendMsgTest(t)
+	defer cleanup()
+
+	const (
+		widgetSession = "session-widget-reception"
+		plainSession  = "session-plain-reception"
+		userID        = int64(8101)
+		visitorID     = int64(8102)
+		agentID       = int64(9101)
+	)
+	for _, sid := range []string{widgetSession, plainSession} {
+		store.DB.Create(&model.Session{SessionID: sid, OwnerID: userID, SessionType: 1})
+		store.DB.Create(&model.SessionMember{SessionID: sid, MemberID: userID, MemberType: 1})
+		store.DB.Create(&model.SessionMember{SessionID: sid, MemberID: visitorID, MemberType: 1})
+	}
+	store.DB.Create(&model.Agent{ID: agentID, OwnerID: userID, AgentName: "bot", Status: 1})
+	if err := store.DB.Create(&model.WidgetSession{
+		ID: 1, SiteID: 1, OwnerUserID: userID, VisitorID: visitorID, VisitorKey: "vk",
+		SessionID: widgetSession, Status: model.WidgetSessionStatusActive,
+	}).Error; err != nil {
+		t.Fatalf("create widget session: %v", err)
+	}
+
+	owner := &sendMsgMockConn{userID: userID, deviceID: "owner"}
+	visitor := &sendMsgMockConn{userID: visitorID, deviceID: "widget_vk"}
+	hub := &sendMsgMockHub{nodeID: "node-a", conns: map[int64][]ConnInterface{userID: {owner}, visitorID: {visitor}}}
+
+	for _, sid := range []string{plainSession, widgetSession} {
+		HandleDelegateStart(hub, owner, makeDelegateStartPacket(t, protocol.DelegateStartPayload{SessionID: sid, AgentID: agentID}))
+		HandleDelegateStop(hub, owner, makeDelegateStopPacket(t, protocol.DelegateStopPayload{SessionID: sid}))
+	}
+
+	if len(visitor.sent) != 2 {
+		t.Fatalf("visitor packets = %d, want 2 from the widget session only", len(visitor.sent))
+	}
+	for i, wantAI := range []bool{true, false} {
+		got, ok := visitor.sent[i].payload.(protocol.WidgetReceptionChangedPayload)
+		if !ok || got.SessionID != widgetSession || got.AIReception != wantAI {
+			t.Fatalf("packet %d = %+v, want ai=%v", i, visitor.sent[i].payload, wantAI)
+		}
+	}
+}

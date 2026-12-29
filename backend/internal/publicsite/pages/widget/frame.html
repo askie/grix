@@ -46,6 +46,9 @@
       margin: 2px 0 2px 2px;
       letter-spacing: 0.02em;
     }
+    .reception { margin:0 auto 0 8px; padding:2px 7px; border-radius:9px; font-size:11px; font-weight:600; line-height:1.4; background:rgba(255,255,255,0.22); white-space:nowrap; flex-shrink:0; }
+    .reception:empty { display:none; }
+    .human-badge { background: var(--theme-soft); color: var(--theme); }
     .ai-disclaimer {
       text-align: center;
       color: #9ca3af;
@@ -101,6 +104,7 @@
     <div class="top">
       <button class="close-btn" id="closeBtn" type="button" title="Close">✕</button>
       <span id="topTitleDefault">Online Service</span>
+      <span class="reception" id="reception"></span>
       <button id="callBtn" type="button" title="Voice call"
         style="margin-left:auto;border:0;background:rgba(255,255,255,0.18);color:#fff;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;display:none;">📞</button>
       <span class="status" id="status" style="margin-left:8px;">connecting...</span>
@@ -157,7 +161,8 @@
           err_agent_unavailable: 'Agent unavailable. Please try again later.',
           err_connection_lost: 'Connection lost. Please try again.',
           err_queue_expired: 'Queue expired. Please try again.',
-          ai_badge: 'AI', ai_disclaimer: 'Content is AI-generated and may be inaccurate; please verify.',
+          ai_badge: 'AI', human_badge: 'Human agent',
+          switched_to_human: 'You are now chatting with a human agent.', switched_to_ai: 'You are now chatting with an AI assistant.', ai_disclaimer: 'Content is AI-generated and may be inaccurate; please verify.',
           msg_blocked: 'You have been blocked.', msg_session_closed: 'This session has been closed.'
         },
         zh_CN: {
@@ -176,7 +181,8 @@
           err_agent_unavailable: '客服暂不可用，请稍后再试。',
           err_connection_lost: '连接已断开，请重试。',
           err_queue_expired: '排队已超时，请重试。',
-          ai_badge: 'AI', ai_disclaimer: '内容由 AI 生成，可能有误，请注意核实',
+          ai_badge: 'AI', human_badge: '人工客服',
+          switched_to_human: '已切换为人工客服，现在由真人与您对话', switched_to_ai: '已切换为 AI 客服，现在由 AI 与您对话', ai_disclaimer: '内容由 AI 生成，可能有误，请注意核实',
           msg_blocked: '您已被拉黑。', msg_session_closed: '该会话已关闭。'
         },
         ja_JP: {
@@ -195,7 +201,8 @@
           err_agent_unavailable: '現在対応できません。しばらくしてからお試しください。',
           err_connection_lost: '接続が切れました。もう一度お試しください。',
           err_queue_expired: '順番待ちがタイムアウトしました。もう一度お試しください。',
-          ai_badge: 'AI', ai_disclaimer: '内容はAIによって生成されており、誤りが含まれる可能性があります。ご確認ください。',
+          ai_badge: 'AI', human_badge: '担当者',
+          switched_to_human: '担当者に切り替わりました。これより人が対応します。', switched_to_ai: 'AIアシスタントに切り替わりました。これよりAIが対応します。', ai_disclaimer: '内容はAIによって生成されており、誤りが含まれる可能性があります。ご確認ください。',
           msg_blocked: 'ブロックされました。', msg_session_closed: 'このセッションは終了しました。'
         },
         ko_KR: {
@@ -214,7 +221,8 @@
           err_agent_unavailable: '상담원이 지금 응답할 수 없습니다. 잠시 후 다시 시도해 주세요.',
           err_connection_lost: '연결이 끊어졌습니다. 다시 시도해 주세요.',
           err_queue_expired: '대기 시간이 초과되었습니다. 다시 시도해 주세요.',
-          ai_badge: 'AI', ai_disclaimer: '콘텐츠는 AI가 생성했으며 오류가 있을 수 있으니 확인해 주세요.',
+          ai_badge: 'AI', human_badge: '상담원',
+          switched_to_human: '상담원으로 전환되었습니다. 이제 사람이 응대합니다.', switched_to_ai: 'AI 상담으로 전환되었습니다. 이제 AI가 응대합니다.', ai_disclaimer: '콘텐츠는 AI가 생성했으며 오류가 있을 수 있으니 확인해 주세요.',
           msg_blocked: '차단되었습니다.', msg_session_closed: '이 세션은 종료되었습니다.'
         },
         de_DE: {
@@ -233,7 +241,8 @@
           err_agent_unavailable: 'Kein Mitarbeiter verfügbar. Bitte später erneut versuchen.',
           err_connection_lost: 'Verbindung unterbrochen. Bitte erneut versuchen.',
           err_queue_expired: 'Wartezeit abgelaufen. Bitte erneut versuchen.',
-          ai_badge: 'AI', ai_disclaimer: 'Inhalte wurden von KI erstellt und können Fehler enthalten. Bitte prüfen.',
+          ai_badge: 'AI', human_badge: 'Mitarbeiter',
+          switched_to_human: 'Sie chatten jetzt mit einem Mitarbeiter.', switched_to_ai: 'Sie chatten jetzt mit einem KI-Assistenten.', ai_disclaimer: 'Inhalte wurden von KI erstellt und können Fehler enthalten. Bitte prüfen.',
           msg_blocked: 'Sie wurden blockiert.', msg_session_closed: 'Diese Sitzung wurde beendet.'
         },
         fr_FR: {
@@ -252,7 +261,8 @@
           err_agent_unavailable: 'Agent indisponible. Veuillez réessayer plus tard.',
           err_connection_lost: 'Connexion perdue. Veuillez réessayer.',
           err_queue_expired: "File d'attente expirée. Veuillez réessayer.",
-          ai_badge: 'AI', ai_disclaimer: 'Contenu généré par l\'IA, susceptible d\'erreurs — veuillez vérifier.',
+          ai_badge: 'AI', human_badge: 'Conseiller',
+          switched_to_human: 'Vous discutez maintenant avec un conseiller.', switched_to_ai: 'Vous discutez maintenant avec un assistant IA.', ai_disclaimer: 'Contenu généré par l\'IA, susceptible d\'erreurs — veuillez vérifier.',
           msg_blocked: 'Vous avez été bloqué.', msg_session_closed: 'Cette session a été fermée.'
         },
         es_ES: {
@@ -271,7 +281,8 @@
           err_agent_unavailable: 'Agente no disponible. Inténtalo más tarde.',
           err_connection_lost: 'Conexión perdida. Inténtalo de nuevo.',
           err_queue_expired: 'La cola ha expirado. Inténtalo de nuevo.',
-          ai_badge: 'AI', ai_disclaimer: 'Contenido generado por IA; puede contener errores. Verifique la información.',
+          ai_badge: 'AI', human_badge: 'Agente humano',
+          switched_to_human: 'Ahora está hablando con un agente humano.', switched_to_ai: 'Ahora está hablando con un asistente de IA.', ai_disclaimer: 'Contenido generado por IA; puede contener errores. Verifique la información.',
           msg_blocked: 'Has sido bloqueado.', msg_session_closed: 'Esta sesión ha finalizado.'
         },
         pt_BR: {
@@ -290,7 +301,8 @@
           err_agent_unavailable: 'Atendente indisponível. Tente novamente mais tarde.',
           err_connection_lost: 'Conexão perdida. Tente novamente.',
           err_queue_expired: 'Tempo na fila esgotado. Tente novamente.',
-          ai_badge: 'AI', ai_disclaimer: 'Conteúdo gerado por IA e pode conter erros. Verifique as informações.',
+          ai_badge: 'AI', human_badge: 'Atendente',
+          switched_to_human: 'Agora você está falando com um atendente.', switched_to_ai: 'Agora você está falando com um assistente de IA.', ai_disclaimer: 'Conteúdo gerado por IA e pode conter erros. Verifique as informações.',
           msg_blocked: 'Você foi bloqueado.', msg_session_closed: 'Esta sessão foi encerrada.'
         },
         ru_RU: {
@@ -309,7 +321,8 @@
           err_agent_unavailable: 'Оператор недоступен. Попробуйте позже.',
           err_connection_lost: 'Соединение потеряно. Попробуйте ещё раз.',
           err_queue_expired: 'Время в очереди истекло. Попробуйте ещё раз.',
-          ai_badge: 'AI', ai_disclaimer: 'Контент создан ИИ и может содержать ошибки. Проверьте информацию.',
+          ai_badge: 'AI', human_badge: 'Оператор',
+          switched_to_human: 'Теперь с вами общается оператор.', switched_to_ai: 'Теперь с вами общается ИИ-ассистент.', ai_disclaimer: 'Контент создан ИИ и может содержать ошибки. Проверьте информацию.',
           msg_blocked: 'Вы заблокированы.', msg_session_closed: 'Эта сессия завершена.'
         },
         ar: {
@@ -328,7 +341,8 @@
           err_agent_unavailable: 'الوكيل غير متاح حاليًا. حاول لاحقًا.',
           err_connection_lost: 'انقطع الاتصال. حاول مرة أخرى.',
           err_queue_expired: 'انتهت مهلة الانتظار. حاول مرة أخرى.',
-          ai_badge: 'AI', ai_disclaimer: 'المحتوى من إنشاء الذكاء الاصطناعي وقد يحتوي على أخطاء. يُرجى التحقق.',
+          ai_badge: 'AI', human_badge: 'موظف خدمة',
+          switched_to_human: 'أنت الآن تتحدث مع موظف خدمة.', switched_to_ai: 'أنت الآن تتحدث مع مساعد ذكاء اصطناعي.', ai_disclaimer: 'المحتوى من إنشاء الذكاء الاصطناعي وقد يحتوي على أخطاء. يُرجى التحقق.',
           msg_blocked: 'تم حظرك.', msg_session_closed: 'تم إغلاق هذه الجلسة.'
         },
         hi_IN: {
@@ -347,7 +361,8 @@
           err_agent_unavailable: 'एजेंट अभी उपलब्ध नहीं है। कृपया बाद में पुनः प्रयास करें।',
           err_connection_lost: 'कनेक्शन टूट गया। कृपया पुनः प्रयास करें।',
           err_queue_expired: 'प्रतीक्षा का समय समाप्त हो गया। कृपया पुनः प्रयास करें।',
-          ai_badge: 'AI', ai_disclaimer: 'सामग्री AI द्वारा उत्पन्न है और इसमें त्रुटियाँ हो सकती हैं। कृपया सत्यापित करें।',
+          ai_badge: 'AI', human_badge: 'मानव सहायक',
+          switched_to_human: 'अब आप एक मानव सहायक से बात कर रहे हैं।', switched_to_ai: 'अब आप AI सहायक से बात कर रहे हैं।', ai_disclaimer: 'सामग्री AI द्वारा उत्पन्न है और इसमें त्रुटियाँ हो सकती हैं। कृपया सत्यापित करें।',
           msg_blocked: 'आपको ब्लॉक कर दिया गया है।', msg_session_closed: 'यह सत्र बंद कर दिया गया है।'
         }
       };
@@ -377,13 +392,15 @@
       var reconnectTimer = null;
       var reconnectAttempt = 0;
       var heartbeatTimer = null;
-      var lastAppendWasPeer = false;
+      var lastPeerKind = null; // 上一条对方消息的来源：'ai' | 'human' | ''（未知）；null 表示上一条是访客自己
       var aiDisclaimerShown = false;
       var welcomeShown = false;
       var msgList = document.getElementById('msgs');
       var input = document.getElementById('input');
       var sendBtn = document.getElementById('send');
       var statusEl = document.getElementById('status');
+      var receptionEl = document.getElementById('reception');
+      var reception = ''; // 当前由谁接待：'ai' | 'human' | ''（服务端未告知）
       var callBtn = document.getElementById('callBtn');
       var topTitleDefault = document.getElementById('topTitleDefault');
       var lkRoom = null;
@@ -628,15 +645,44 @@
         msgList.scrollTop = msgList.scrollHeight;
       }
 
+      // 判断对方消息来自 AI 还是真人。AI 代接时 sender 仍是站点主人，只能靠服务端写入的来源标记区分。
+      function peerKindOf(m) {
+        if (Number(m.sender_type) === 2) return 'ai';
+        var extra = m.extra;
+        if (typeof extra === 'string') {
+          try { extra = JSON.parse(extra); } catch (_) { extra = null; }
+        }
+        if (!extra) return 'human';
+        // 通话转写里真人说的话同样带代接标记，以说话人角色为准
+        if (extra.speaker_role) return extra.speaker_role === 'ai_bot' ? 'ai' : 'human';
+        return (extra.delegate_origin === true || extra.agent_api_origin === true) ? 'ai' : 'human';
+      }
+
+      // 更新接待方式。首次只显示状态；对话中途变化（含断线期间）时在聊天区提示访客
+      function setReception(aiReception) {
+        if (typeof aiReception !== 'boolean') return;
+        var next = aiReception ? 'ai' : 'human';
+        if (next === reception) return;
+        var switched = reception !== '';
+        reception = next;
+        if (receptionEl) receptionEl.textContent = t(next === 'ai' ? 'ai_badge' : 'human_badge');
+        if (switched) {
+          append(t(next === 'ai' ? 'switched_to_ai' : 'switched_to_human'), false, { system: true });
+          lastPeerKind = null; // 切换后的第一条回复重新标注来源
+          if (next === 'ai') appendAiDisclaimerOnce();
+        }
+      }
+
+      // opts.kind：对方消息的来源，'ai' | 'human'；连续同来源只标一次，AI 与人工切换时重新标注
       function append(text, mine, opts) {
         if (!text) return;
         opts = opts || {};
         var isSystem = !!opts.system;
-        var showAiBadge = !isSystem && !mine && !lastAppendWasPeer;
-        if (showAiBadge) {
+        var kind = opts.kind || '';
+        if (!isSystem && !mine && kind && kind !== lastPeerKind) {
           var badge = document.createElement('div');
-          badge.className = 'ai-badge';
-          badge.textContent = t('ai_badge');
+          badge.className = kind === 'ai' ? 'ai-badge' : 'ai-badge human-badge';
+          badge.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
           msgList.appendChild(badge);
         }
         var el = document.createElement('div');
@@ -659,9 +705,25 @@
         }
         msgList.appendChild(el);
         if (!isSystem) {
-          lastAppendWasPeer = !mine;
+          lastPeerKind = mine ? null : kind;
         }
         msgList.scrollTop = msgList.scrollHeight;
+      }
+
+      // 每次重连都会从头拉取历史，按 msg_id 去重，只补上断线期间漏收的消息
+      var shownMsgIds = {};
+      var syncCursor = '0'; // 本轮历史拉取的翻页位置
+      function appendMessage(m, mine) {
+        if (!m.content) return;
+        var msgId = String(m.msg_id || '0');
+        if (msgId !== '0') {
+          if (shownMsgIds[msgId]) return;
+          shownMsgIds[msgId] = true;
+        }
+        var kind = mine ? '' : peerKindOf(m);
+        // 人工接待不提示；一旦出现 AI 内容（含历史消息、语音转写）就补上提示
+        if (kind === 'ai') appendAiDisclaimerOnce();
+        append(m.content, mine, { kind: kind });
       }
 
       function sendPacket(cmd, payload) {
@@ -723,12 +785,14 @@
             if (packet.payload && packet.payload.code === 0) {
               setStatus(t('status_online'));
               if (callBtn && cfg && cfg.voice_enabled) callBtn.style.display = 'inline-block';
+              setReception(packet.payload.ai_reception);
+              syncCursor = '0';
               sendPacket('pull_sync', { last_inbox_seq: '0' });
               if (cfg.welcome && !welcomeShown) {
                 welcomeShown = true;
-                append(cfg.welcome, false);
+                append(cfg.welcome, false, { kind: reception });
               }
-              appendAiDisclaimerOnce();
+              if (reception === 'ai') appendAiDisclaimerOnce();
             } else {
               // token 过期或无效，通知 parent 重新获取（App 模式由自身重新 init）
               setStatus(t('status_reconnecting'));
@@ -744,7 +808,7 @@
           if (packet.cmd === 'push_msg') {
             var p = packet.payload || {};
             var mine = String(p.sender_id || '') === String(cfg.visitor_id || '');
-            append(p.content || '', mine);
+            appendMessage(p, mine);
             if (isAppMode && !mine && !appVisible) {
               unreadCount += 1;
               emitHostEvent('unread', { count: unreadCount });
@@ -752,13 +816,24 @@
             sendPacket('push_ack', { msg_id: p.msg_id || '0' });
             return;
           }
+          if (packet.cmd === 'widget_reception_changed') {
+            var rp = packet.payload || {};
+            if (rp.session_id === cfg.session_id) setReception(rp.ai_reception);
+            return;
+          }
           if (packet.cmd === 'pull_sync_resp') {
             var p = packet.payload || {};
             var msgs = p.messages || [];
             msgs.forEach(function (m) {
               var mine = String(m.sender_id || '') === String(cfg.visitor_id || '');
-              append(m.content || '', mine);
+              appendMessage(m, mine);
             });
+            // 服务端每次最多返回 100 条，继续往后翻直到最新；游标不前进则停止
+            var last = msgs.length ? String(msgs[msgs.length - 1].inbox_seq || '0') : '0';
+            if (p.has_more && last !== '0' && last !== syncCursor) {
+              syncCursor = last;
+              sendPacket('pull_sync', { last_inbox_seq: last });
+            }
             return;
           }
           if (packet.cmd === 'call:invite_ack') {

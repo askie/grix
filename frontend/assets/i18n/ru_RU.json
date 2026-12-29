@@ -869,7 +869,7 @@
   "settings_widget_sites_voice_agent": "Голосовой агент",
   "settings_widget_sites_agent_follow_default": "Как в настройках аккаунта",
   "settings_widget_sites_voice_off": "Не задан (голос отключён)",
-  "settings_widget_sites_text_agent_required": "Выберите текстового агента или сначала задайте агента по умолчанию для аккаунта",
+  "settings_widget_sites_text_off": "Не задан (отвечаете вы)",
   "settings_widget_sites_text_agent_hint": "Изменения действуют только для новых чатов с посетителями",
   "settings_widget_sites_voice_agent_hint": "У голосового агента должно быть включено «Разрешить звонки посетителей»",
   "settings_widget_sites_agent_unavailable": "Выбранный агент больше недоступен. Выберите другого",

@@ -9,9 +9,9 @@ delegate agents, so an owner could not run different agents on different sites.
 
 - `widget_sites.text_agent_id` and `widget_sites.voice_agent_id` are nullable.
   `NULL` means "follow the account default", so existing sites are unchanged.
-- `voice_agent_id = 0` means the owner turned voice off for the site. It does not
-  inherit the account default. Text has no such option: saving "follow the
-  account default" is rejected when the account has no usable default text agent.
+- `0` means the owner explicitly set no agent for the site, and the account
+  default is not inherited. Without a text agent the owner replies in person;
+  without a voice agent voice is off. A text agent is never mandatory.
 - Precedence is session choice, then site agent, then account default. The
   voice-button check and the call handler share `ResolveSessionVoiceAgentID`.
 - The text agent is bound to the session at visitor init and an existing binding
@@ -22,6 +22,15 @@ delegate agents, so an owner could not run different agents on different sites.
 - Site updates that omit the fields keep them; `null` or an empty string clears
   them (back to the account default). An unchanged agent is not revalidated, so a stale agent cannot block
   other site edits.
+
+- The visitor page shows who is replying. Each reply is labelled from its origin
+  markers, because a delegated reply carries the owner as sender. The current
+  state comes with the visitor `auth_ack` and `widget_reception_changed`, so a
+  switch by the owner is visible at once and after a reconnect. The AI notice is
+  shown only when AI serves the session or AI content is present.
+- When the owner's last delegation action in a session is a stop, visitor init
+  does not bind an agent again. Otherwise a page reload or token refresh would
+  silently undo the owner's takeover.
 
 ## Alternatives
 
