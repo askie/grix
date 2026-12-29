@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
 import 'package:grix/app/translations/app_translations.dart';
+import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/data/providers/session_service.dart';
+import 'package:grix/data/providers/user_settings_service.dart';
 import 'package:grix/modules/profile/widget_sites_view.dart';
 
 class _FakeSessionService extends SessionService {
@@ -50,6 +52,36 @@ class _FakeSessionService extends SessionService {
   }
 
   List<String> lastUpdatedApps = const <String>[];
+}
+
+class _FakeAgentService extends AgentService {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+
+  @override
+  Future<void> loadAgents({String? categoryId}) async {
+    agents.value = [
+      AgentModel.fromJson({'id': '11', 'agent_name': 'Text Bot', 'status': 1}),
+      AgentModel.fromJson({
+        'id': '12',
+        'agent_name': 'Voice Bot',
+        'provider_type': 4,
+        'status': 1,
+      }),
+    ];
+  }
+}
+
+class _FakeUserSettingsService extends UserSettingsService {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+
+  @override
+  Future<void> ensureSyncedWithCurrentUser({bool force = false}) async {
+    voiceAutoDelegateAgentId.value = '12';
+  }
 }
 
 void main() {
@@ -105,6 +137,82 @@ void main() {
     expect(find.text('Saved'), findsOneWidget);
     expect(find.text('Created successfully'), findsNothing);
     await tester.pump(const Duration(seconds: 3));
+  });
+
+  Future<void> pumpSites(WidgetTester tester, WidgetSiteModel site) async {
+    Get.put<SessionService>(_FakeSessionService(site));
+    Get.put<AgentService>(_FakeAgentService());
+    Get.put<UserSettingsService>(_FakeUserSettingsService());
+    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      GetMaterialApp(
+        translations: AppTranslations(),
+        locale: const Locale('en', 'US'),
+        home: const WidgetSitesView(),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  WidgetSiteModel siteWith({
+    String text = '',
+    String voice = '',
+    bool textUnavailable = false,
+  }) => WidgetSiteModel(
+    id: '1',
+    siteKey: 'sk_demo',
+    siteName: 'Demo Site',
+    allowedOrigins: const ['https://example.com'],
+    status: 1,
+    createdAt: 0,
+    updatedAt: 0,
+    displayConfig: const WidgetDisplayConfig(),
+    textAgentId: text,
+    voiceAgentId: voice,
+    textAgentUnavailable: textUnavailable,
+  );
+
+  testWidgets('list and detail show the configured agents', (tester) async {
+    await pumpSites(tester, siteWith(text: '11', voice: '0'));
+    const text = 'Text agent: Text Bot';
+    const voice = 'Voice agent: None (voice off)';
+    expect(find.text(text), findsOneWidget);
+    expect(find.text(voice), findsOneWidget);
+
+    await tester.tap(find.text('Demo Site'));
+    await tester.pumpAndSettle();
+    expect(find.text(text), findsNWidgets(2));
+    expect(find.text(voice), findsNWidgets(2));
+  });
+
+  testWidgets('detail sheet keeps its actions visible on a small phone', (
+    tester,
+  ) async {
+    await pumpSites(tester, siteWith(text: '0', voice: '0'));
+    tester.view.physicalSize = const Size(500, 600);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Demo Site'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Edit').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('follow default names the account agent when known', (
+    tester,
+  ) async {
+    await pumpSites(tester, siteWith());
+    expect(find.text('Text agent: Use account default'), findsOneWidget);
+    expect(
+      find.text('Voice agent: Use account default · Voice Bot'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('unavailable agent is called out', (tester) async {
+    await pumpSites(tester, siteWith(text: '99', textUnavailable: true));
+    expect(find.textContaining('Text agent: Agent 99 · '), findsOneWidget);
   });
 
   test('widget site save translations exist in every locale', () async {
