@@ -5202,7 +5202,7 @@ func TestCheckDelegatesHumanTriggerResetsOwnerStreak(t *testing.T) {
 
 	checkDelegates(hub, ctx, sessionID, senderID, 1, 0, 1, 0, 1, "human trigger", nil, delegateTriggerMeta{IsDelegateOrigin: false}, nil, nil, false)
 
-	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human:"+sessionID+":7202").Result(); exists != 1 {
+	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human_window:"+sessionID+":7202").Result(); exists != 1 {
 		t.Fatalf("human trigger should pass after resetting streak")
 	}
 	if exists, _ := store.RDB.Exists(ctx, delegateStreakKey(sessionID, ownerID)).Result(); exists != 0 {
@@ -5250,12 +5250,12 @@ func TestCheckDelegatesSessionScopeIsolation(t *testing.T) {
 	}
 
 	checkDelegates(hub, ctx, sessionB, senderID, 1, 0, 1, 0, 1, "from-session-b", nil, delegateTriggerMeta{IsDelegateOrigin: false}, nil, nil, false)
-	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human:"+sessionB+":7302").Result(); exists != 0 {
+	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human_window:"+sessionB+":7302").Result(); exists != 0 {
 		t.Fatalf("sessionB should not trigger delegate rate key when only sessionA is delegated")
 	}
 
 	checkDelegates(hub, ctx, sessionA, senderID, 1, 0, 2, 0, 1, "from-session-a", nil, delegateTriggerMeta{IsDelegateOrigin: false}, nil, nil, false)
-	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human:"+sessionA+":7302").Result(); exists != 1 {
+	if exists, _ := store.RDB.Exists(ctx, "im:delegate:rate:human_window:"+sessionA+":7302").Result(); exists != 1 {
 		t.Fatalf("sessionA should trigger delegate rate key")
 	}
 }
