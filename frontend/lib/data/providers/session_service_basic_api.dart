@@ -798,6 +798,8 @@ class _SessionServiceBasicApi {
     required List<String> allowedOrigins,
     List<String> allowedApps = const <String>[],
     WidgetDisplayConfig? displayConfig,
+    String? textAgentId,
+    String? voiceAgentId,
   }) async {
     try {
       final resp = await _dio.post(
@@ -807,6 +809,9 @@ class _SessionServiceBasicApi {
           'allowed_origins': allowedOrigins,
           'allowed_apps': allowedApps,
           if (displayConfig != null) 'display_config': displayConfig.toJson(),
+          // null 不携带（后端保留原值），空串表示跟随账号默认。
+          if (textAgentId != null) 'text_agent_id': textAgentId,
+          if (voiceAgentId != null) 'voice_agent_id': voiceAgentId,
         },
       );
       final body = resp.data;
@@ -932,6 +937,8 @@ class _SessionServiceBasicApi {
     List<String> allowedApps = const <String>[],
     required int status,
     WidgetDisplayConfig? displayConfig,
+    String? textAgentId,
+    String? voiceAgentId,
   }) async {
     final siteId = id.trim();
     if (siteId.isEmpty) {
@@ -950,6 +957,9 @@ class _SessionServiceBasicApi {
           'allowed_apps': allowedApps,
           'status': status,
           if (displayConfig != null) 'display_config': displayConfig.toJson(),
+          // null 不携带（后端保留原值），空串表示跟随账号默认。
+          if (textAgentId != null) 'text_agent_id': textAgentId,
+          if (voiceAgentId != null) 'voice_agent_id': voiceAgentId,
         },
       );
       final body = resp.data;

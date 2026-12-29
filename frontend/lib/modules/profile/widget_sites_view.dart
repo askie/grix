@@ -53,6 +53,8 @@ class _WidgetSitesViewState extends State<WidgetSitesView> {
       allowedOrigins: form.allowedOrigins,
       allowedApps: form.allowedApps,
       displayConfig: form.displayConfig,
+      textAgentId: form.textAgentId,
+      voiceAgentId: form.voiceAgentId,
     );
     if (!result.success) {
       CustomToast.show(
@@ -109,6 +111,8 @@ class _WidgetSitesViewState extends State<WidgetSitesView> {
       allowedApps: form.allowedApps,
       status: site.status,
       displayConfig: form.displayConfig,
+      textAgentId: form.textAgentId,
+      voiceAgentId: form.voiceAgentId,
     );
     if (!result.success) {
       CustomToast.show(
@@ -206,9 +210,24 @@ class _WidgetSitesViewState extends State<WidgetSitesView> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       isThreeLine: true,
-                      trailing: Switch(
-                        value: site.isActive,
-                        onChanged: (_) => _toggleSiteStatus(site),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (site.textAgentUnavailable ||
+                              site.voiceAgentUnavailable)
+                            Tooltip(
+                              message:
+                                  'settings_widget_sites_agent_unavailable'.tr,
+                              child: Icon(
+                                Icons.warning_amber_rounded,
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          Switch(
+                            value: site.isActive,
+                            onChanged: (_) => _toggleSiteStatus(site),
+                          ),
+                        ],
                       ),
                       onTap: () => _showSiteDetail(site.id),
                     ),

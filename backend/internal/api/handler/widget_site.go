@@ -15,10 +15,12 @@ import (
 
 func WidgetSiteCreate(c *gin.Context) {
 	var req struct {
-		SiteName       string                      `json:"site_name" binding:"required"`
-		AllowedOrigins []string                    `json:"allowed_origins"`
-		AllowedApps    []string                    `json:"allowed_apps"`
-		DisplayConfig  service.WidgetDisplayConfig `json:"display_config"`
+		SiteName       string                       `json:"site_name" binding:"required"`
+		AllowedOrigins []string                     `json:"allowed_origins"`
+		AllowedApps    []string                     `json:"allowed_apps"`
+		DisplayConfig  service.WidgetDisplayConfig  `json:"display_config"`
+		TextAgentID    service.OptionalStringUpdate `json:"text_agent_id"`
+		VoiceAgentID   service.OptionalStringUpdate `json:"voice_agent_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, http.StatusBadRequest, 10003, "参数错误")
@@ -30,6 +32,8 @@ func WidgetSiteCreate(c *gin.Context) {
 		AllowedOrigins: req.AllowedOrigins,
 		AllowedApps:    req.AllowedApps,
 		DisplayConfig:  req.DisplayConfig,
+		TextAgentID:    req.TextAgentID,
+		VoiceAgentID:   req.VoiceAgentID,
 	})
 	if err != nil {
 		handleWidgetSiteError(c, err)
@@ -40,12 +44,14 @@ func WidgetSiteCreate(c *gin.Context) {
 
 func WidgetSiteUpdate(c *gin.Context) {
 	var req struct {
-		ID             int64                       `json:"id,string" binding:"required"`
-		SiteName       string                      `json:"site_name" binding:"required"`
-		AllowedOrigins []string                    `json:"allowed_origins"`
-		AllowedApps    []string                    `json:"allowed_apps"`
-		DisplayConfig  service.WidgetDisplayConfig `json:"display_config"`
-		Status         int16                       `json:"status" binding:"required"`
+		ID             int64                        `json:"id,string" binding:"required"`
+		SiteName       string                       `json:"site_name" binding:"required"`
+		AllowedOrigins []string                     `json:"allowed_origins"`
+		AllowedApps    []string                     `json:"allowed_apps"`
+		DisplayConfig  service.WidgetDisplayConfig  `json:"display_config"`
+		TextAgentID    service.OptionalStringUpdate `json:"text_agent_id"`
+		VoiceAgentID   service.OptionalStringUpdate `json:"voice_agent_id"`
+		Status         int16                        `json:"status" binding:"required"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, http.StatusBadRequest, 10003, "参数错误")
@@ -58,6 +64,8 @@ func WidgetSiteUpdate(c *gin.Context) {
 		AllowedOrigins: req.AllowedOrigins,
 		AllowedApps:    req.AllowedApps,
 		DisplayConfig:  req.DisplayConfig,
+		TextAgentID:    req.TextAgentID,
+		VoiceAgentID:   req.VoiceAgentID,
 		Status:         req.Status,
 	})
 	if err != nil {
@@ -138,6 +146,8 @@ func handleWidgetSiteError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrWidgetSiteInvalidInput):
 		response.Fail(c, http.StatusBadRequest, 10003, "参数错误")
+	case errors.Is(err, service.ErrWidgetSiteAgentInvalid):
+		response.Fail(c, http.StatusBadRequest, 10003, "所选 agent 不可用或类型不符")
 	case errors.Is(err, service.ErrWidgetSiteNotOwned):
 		response.Fail(c, http.StatusNotFound, 4004, "记录不存在")
 	default:

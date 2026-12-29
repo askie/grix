@@ -74,9 +74,14 @@ type WidgetSiteDTO struct {
 	AllowedOrigins []string            `json:"allowed_origins"`
 	AllowedApps    []string            `json:"allowed_apps"`
 	DisplayConfig  WidgetDisplayConfig `json:"display_config"`
-	Status         int16               `json:"status"`
-	CreatedAt      int64               `json:"created_at"`
-	UpdatedAt      int64               `json:"updated_at"`
+	TextAgentID    *int64              `json:"text_agent_id,string,omitempty"`
+	VoiceAgentID   *int64              `json:"voice_agent_id,string,omitempty"`
+	// 已指定的 agent 被删除、停用或取消共享时为 true；此时不回退账号默认。
+	TextAgentUnavailable  bool  `json:"text_agent_unavailable,omitempty"`
+	VoiceAgentUnavailable bool  `json:"voice_agent_unavailable,omitempty"`
+	Status                int16 `json:"status"`
+	CreatedAt             int64 `json:"created_at"`
+	UpdatedAt             int64 `json:"updated_at"`
 }
 
 type WidgetSiteCreateInput struct {
@@ -85,6 +90,8 @@ type WidgetSiteCreateInput struct {
 	AllowedOrigins []string
 	AllowedApps    []string
 	DisplayConfig  WidgetDisplayConfig
+	TextAgentID    OptionalStringUpdate
+	VoiceAgentID   OptionalStringUpdate
 }
 
 type WidgetSiteCreateResp struct {
@@ -99,6 +106,8 @@ type WidgetSiteUpdateInput struct {
 	AllowedOrigins []string
 	AllowedApps    []string
 	DisplayConfig  WidgetDisplayConfig
+	TextAgentID    OptionalStringUpdate
+	VoiceAgentID   OptionalStringUpdate
 	Status         int16
 }
 
@@ -129,6 +138,15 @@ func WidgetSiteCreate(in WidgetSiteCreateInput) (*WidgetSiteCreateResp, error) {
 		return nil, err
 	}
 
+	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.TextAgentID, validateWidgetSiteTextAgent)
+	if err != nil {
+		return nil, err
+	}
+	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
+	if err != nil {
+		return nil, err
+	}
+
 	siteKey, siteSecret, siteSecretHash, err := generateWidgetSiteCredentials()
 	if err != nil {
 		return nil, err
@@ -146,6 +164,8 @@ func WidgetSiteCreate(in WidgetSiteCreateInput) (*WidgetSiteCreateResp, error) {
 		AllowedOrigins: mustMarshalOrigins(origins),
 		AllowedApps:    mustMarshalOrigins(apps),
 		DisplayConfig:  displayCfgRaw,
+		TextAgentID:    textAgentID,
+		VoiceAgentID:   voiceAgentID,
 		Status:         model.WidgetSiteStatusActive,
 		CreatedAt:      now,
 		UpdatedAt:      now,
@@ -197,6 +217,15 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 		return nil, err
 	}
 
+	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.TextAgentID, in.TextAgentID, validateWidgetSiteTextAgent)
+	if err != nil {
+		return nil, err
+	}
+	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.VoiceAgentID, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
+	if err != nil {
+		return nil, err
+	}
+
 	displayCfgRaw := mustMarshalDisplayConfig(in.DisplayConfig)
 
 	now := time.Now().UTC()
@@ -205,6 +234,8 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 		"allowed_origins": mustMarshalOrigins(origins),
 		"allowed_apps":    mustMarshalOrigins(apps),
 		"display_config":  displayCfgRaw,
+		"text_agent_id":   textAgentID,
+		"voice_agent_id":  voiceAgentID,
 		"status":          in.Status,
 		"updated_at":      now,
 	}
@@ -223,6 +254,8 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 	site.AllowedOrigins = mustMarshalOrigins(origins)
 	site.AllowedApps = mustMarshalOrigins(apps)
 	site.DisplayConfig = displayCfgRaw
+	site.TextAgentID = textAgentID
+	site.VoiceAgentID = voiceAgentID
 	site.Status = in.Status
 	site.UpdatedAt = now
 	dto := buildWidgetSiteDTO(site, origins, apps, in.DisplayConfig)
@@ -449,9 +482,15 @@ func buildWidgetSiteDTO(site model.WidgetSite, origins, apps []string, dcfg Widg
 		AllowedOrigins: origins,
 		AllowedApps:    apps,
 		DisplayConfig:  dcfg,
-		Status:         site.Status,
-		CreatedAt:      site.CreatedAt.Unix(),
-		UpdatedAt:      site.UpdatedAt.Unix(),
+		TextAgentID:    site.TextAgentID,
+		VoiceAgentID:   site.VoiceAgentID,
+		TextAgentUnavailable: site.TextAgentID != nil &&
+			validateWidgetSiteTextAgent(site.OwnerUserID, *site.TextAgentID) != nil,
+		VoiceAgentUnavailable: site.VoiceAgentID != nil &&
+			validateVoiceAutoDelegateAgent(site.OwnerUserID, *site.VoiceAgentID) != nil,
+		Status:    site.Status,
+		CreatedAt: site.CreatedAt.Unix(),
+		UpdatedAt: site.UpdatedAt.Unix(),
 	}
 }
 

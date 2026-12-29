@@ -25,9 +25,12 @@ type WidgetSite struct {
 	// 之后不再覆盖，用于客户端按接入站点分组访客会话；空字符串表示该站点还没有可用的接入标识。
 	FirstOrigin   string         `gorm:"size:255;not null;default:''" json:"first_origin"`
 	DisplayConfig datatypes.JSON `gorm:"type:jsonb;not null;default:'{}'" json:"display_config"`
-	Status        int16          `gorm:"not null;default:1;index:idx_widget_sites_owner_status_updated,priority:2" json:"status"`
-	CreatedAt     time.Time      `json:"created_at"`
-	UpdatedAt     time.Time      `gorm:"index:idx_widget_sites_owner_status_updated,priority:3,sort:desc" json:"updated_at"`
+	// TextAgentID / VoiceAgentID 是站点级接待 agent；nil 表示跟随 owner 账号级默认。
+	TextAgentID  *int64    `gorm:"column:text_agent_id" json:"text_agent_id,string,omitempty"`
+	VoiceAgentID *int64    `gorm:"column:voice_agent_id" json:"voice_agent_id,string,omitempty"`
+	Status       int16     `gorm:"not null;default:1;index:idx_widget_sites_owner_status_updated,priority:2" json:"status"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `gorm:"index:idx_widget_sites_owner_status_updated,priority:3,sort:desc" json:"updated_at"`
 }
 
 func (WidgetSite) TableName() string { return "widget_sites" }

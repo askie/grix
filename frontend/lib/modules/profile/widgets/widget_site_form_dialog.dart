@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../../data/providers/agent_service.dart';
 import '../../../data/providers/session_service.dart';
 import '../../../shared/utils/toast_util.dart';
 import '../../../shared/widgets/multi_locale_text_field.dart';
@@ -12,12 +13,18 @@ class WidgetSiteFormResult {
     required this.allowedOrigins,
     this.allowedApps = const <String>[],
     required this.displayConfig,
+    this.textAgentId = '',
+    this.voiceAgentId = '',
   });
 
   final String siteName;
   final List<String> allowedOrigins;
   final List<String> allowedApps;
   final WidgetDisplayConfig displayConfig;
+
+  /// 空串表示跟随账号默认。
+  final String textAgentId;
+  final String voiceAgentId;
 }
 
 /// Shared create/edit form for a widget site, including display config.
@@ -60,6 +67,11 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
   late String _position;
   late bool _autoExpand;
   late Map<String, String> _welcome;
+  late String _textAgentId;
+  late String _voiceAgentId;
+  final AgentService? _agentService = Get.isRegistered<AgentService>()
+      ? Get.find<AgentService>()
+      : null;
 
   @override
   void initState() {
@@ -80,6 +92,68 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
     _welcome = Map.of(cfg.welcome);
     _position = cfg.position.isNotEmpty ? cfg.position : 'right';
     _autoExpand = cfg.autoExpand;
+    _textAgentId = site?.textAgentId ?? '';
+    _voiceAgentId = site?.voiceAgentId ?? '';
+    _refreshAgents();
+  }
+
+  Future<void> _refreshAgents() async {
+    await _agentService?.loadAgents();
+    if (mounted) setState(() {});
+  }
+
+  Widget _buildAgentField({
+    required String fieldKey,
+    required String label,
+    String? helper,
+    required bool voice,
+    required String value,
+    required bool initialUnavailable,
+    required String initialValue,
+    required ValueChanged<String> onChanged,
+  }) {
+    final agents = (_agentService?.allAccessibleAgents ?? const <AgentModel>[])
+        .where((a) => a.status == 1 && (a.providerType == 4) == voice)
+        .toList(growable: false);
+    final unavailable =
+        value.isNotEmpty && value == initialValue && initialUnavailable;
+    final known = agents.any((a) => a.id == value);
+    return DropdownButtonFormField<String>(
+      // 选项异步加载后重建，保证当前值始终在选项里。
+      key: ValueKey(fieldKey),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: helper,
+        helperMaxLines: 3,
+        errorText: unavailable
+            ? 'settings_widget_sites_agent_unavailable'.tr
+            : null,
+        errorMaxLines: 3,
+      ),
+      items: [
+        DropdownMenuItem(
+          value: '',
+          child: Text(
+            'settings_widget_sites_agent_follow_default'.tr,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        // 已失效或列表未加载到的已选 agent 仍保留为选项，避免编辑时丢失配置。
+        if (value.isNotEmpty && !known)
+          DropdownMenuItem(
+            value: value,
+            child: Text('Agent $value', overflow: TextOverflow.ellipsis),
+          ),
+        for (final agent in agents)
+          DropdownMenuItem(
+            value: agent.id,
+            child: Text(agent.agentName, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (v) => setState(() => onChanged(v ?? '')),
+    );
   }
 
   @override
@@ -144,6 +218,8 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
         allowedOrigins: origins,
         allowedApps: apps,
         displayConfig: cfg,
+        textAgentId: _textAgentId,
+        voiceAgentId: _voiceAgentId,
       ),
     );
   }
@@ -192,6 +268,35 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
                 ),
                 minLines: 2,
                 maxLines: 4,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                'settings_widget_sites_agents'.tr,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 8),
+              _buildAgentField(
+                fieldKey: 'widget_site_text_agent',
+                label: 'settings_widget_sites_text_agent'.tr,
+                helper: 'settings_widget_sites_text_agent_hint'.tr,
+                voice: false,
+                value: _textAgentId,
+                initialValue: widget.initial?.textAgentId ?? '',
+                initialUnavailable:
+                    widget.initial?.textAgentUnavailable ?? false,
+                onChanged: (v) => _textAgentId = v,
+              ),
+              const SizedBox(height: 10),
+              _buildAgentField(
+                fieldKey: 'widget_site_voice_agent',
+                label: 'settings_widget_sites_voice_agent'.tr,
+                helper: 'settings_widget_sites_voice_agent_hint'.tr,
+                voice: true,
+                value: _voiceAgentId,
+                initialValue: widget.initial?.voiceAgentId ?? '',
+                initialUnavailable:
+                    widget.initial?.voiceAgentUnavailable ?? false,
+                onChanged: (v) => _voiceAgentId = v,
               ),
               const SizedBox(height: 16),
               Text(
