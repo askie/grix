@@ -8,7 +8,7 @@
     :root {
       --theme: #0f766e;
       /* 由 bootstrap 脚本按 theme_color 重新计算的派生色（默认值对应 #0f766e） */
-      --theme-soft: #e2efee;        /* 我方气泡底色：主题色 12% 混白 */
+      --theme-soft: #cfe4e2;        /* 访客气泡底色：主题色 20% 混白 */
       --theme-softer: #eef6f5;      /* 输入框聚焦光圈：主题色 7% 混白 */
     }
     * { box-sizing: border-box; }
@@ -18,14 +18,14 @@
     .status { margin-left:auto; font-size:11px; opacity:.75; font-weight:400; }
     .close-btn { display:flex; align-items:center; justify-content:center; width:28px; height:28px; border:0; background:transparent; color:rgba(255,255,255,0.85); border-radius:8px; font-size:15px; cursor:pointer; margin-right:6px; flex-shrink:0; transition:background .15s; }
     .close-btn:hover { background:rgba(255,255,255,0.18); }
-    .msgs { padding: 14px 14px 10px; overflow:auto; background:#fff; overscroll-behavior:contain; }
+    .msgs { padding: 14px 12px 10px; overflow:auto; background:#f4f5f7; overscroll-behavior:contain; }
     .msgs::-webkit-scrollbar { width: 5px; }
     .msgs::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.12); border-radius: 3px; }
     .msgs::-webkit-scrollbar-thumb:hover { background: rgba(0,0,0,0.2); }
-    .msg { max-width: 84%; width: fit-content; margin: 10px 0; padding: 9px 13px; border-radius: 16px; line-height: 1.55; font-size: 14px; overflow-wrap: anywhere; animation: msg-in .18s ease-out; }
+    .msg { max-width: 100%; width: fit-content; margin: 0; padding: 9px 12px; border-radius: 12px; line-height: 1.5; font-size: 15px; overflow-wrap: anywhere; animation: msg-in .18s ease-out; }
     @keyframes msg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-    .mine { margin-left: auto; background: var(--theme-soft); color: #1f2937; border-bottom-right-radius: 5px; }
-    .peer { background: #f3f4f6; color: #1f2937; border-bottom-left-radius: 5px; }
+    .mine { background: var(--theme-soft); color: #1f2937; }
+    .peer { background: #fff; color: #1f2937; box-shadow: 0 1px 1px rgba(17,24,39,0.05); }
     .msg p { margin: 0 0 8px; }
     .msg p:last-child { margin-bottom: 0; }
     .msg pre { margin: 8px 0; padding: 8px 10px; border-radius: 10px; overflow: auto; background: rgba(17,24,39,0.06); }
@@ -37,44 +37,51 @@
     /* 顶部：当前接待者头像，右侧两行为标题和接待者 */
     .top-avatar { display:flex; margin-right:9px; flex-shrink:0; }
     .top-avatar:empty { display:none; }
-    .top-avatar .avatar { width:32px; height:32px; font-size:13px; background-color:rgba(255,255,255,0.24); }
+    .top-avatar .avatar { width:34px; height:34px; }
+    .top-avatar .avatar-box { background:rgba(255,255,255,0.24); }
     .top-text { flex:1; min-width:0; line-height:1.3; }
     .top-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .reception { display:flex; align-items:center; font-size:11px; font-weight:400; }
     .reception:empty { display:none; }
     .reception .peer-name { opacity:.85; }
-    /* 对方消息：头像在左，名字和气泡在右，同一接待者的连续消息归为一组 */
-    .peer-group { display:flex; align-items:flex-start; gap:8px; margin:14px 0; }
-    .peer-body { flex:1; min-width:0; }
-    .peer-head { display:flex; align-items:center; margin:0 0 4px 2px; font-size:12px; line-height:16px; color:#8a919e; }
-    .peer-body .msg { margin:0 0 6px; max-width:92%; }
-    .peer-body .msg:last-child { margin-bottom:0; }
-    .peer-body .peer { border-radius:16px; }
-    .peer-body .peer-head + .peer { border-top-left-radius:5px; }
-    .avatar { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; overflow:hidden; flex-shrink:0; font-size:14px; font-weight:600; line-height:1; background:var(--theme); color:#fff; }
-    .avatar img { width:100%; height:100%; object-fit:cover; }
-    .avatar svg { width:60%; height:60%; }
+    /* 消息：头像在外侧，气泡靠头像的上角为小圆角；同一人的连续消息归为一组，只显示一次头像 */
+    .group { display:flex; align-items:flex-start; gap:10px; margin:0 0 16px; }
+    .group.is-mine { flex-direction:row-reverse; }
+    .group-body { flex:1; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
+    .is-mine .group-body { align-items:flex-end; }
+    .group:not(.is-mine) .group-body { padding-right:46px; }
+    .is-mine .group-body { padding-left:46px; }
+    .group-name { max-width:100%; margin-bottom:-2px; font-size:12px; line-height:16px; color:#8a919e; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .group-body .peer:nth-child(-n+2) { border-top-left-radius:3px; }
+    .group-body .peer ~ .peer { border-top-left-radius:12px; }
+    .group-body .mine:first-child { border-top-right-radius:3px; }
+    .avatar { position:relative; width:36px; height:36px; flex-shrink:0; font-size:15px; }
+    .avatar-box { display:flex; align-items:center; justify-content:center; width:100%; height:100%; border-radius:10px; overflow:hidden; font-weight:600; line-height:1; background:var(--theme); color:#fff; }
+    .avatar-box img { width:100%; height:100%; object-fit:cover; }
+    .avatar-box svg { width:62%; height:62%; }
+    .is-mine .avatar-box { background:var(--theme-soft); color:var(--theme); }
+    .avatar-ai { position:absolute; right:-4px; bottom:-3px; padding:0 3px; border-radius:5px; font-size:9px; font-weight:700; line-height:13px; background:var(--theme); color:#fff; box-shadow:0 0 0 1.5px #f4f5f7; }
+    .top-avatar .avatar-ai { display:none; }
     .peer-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .ai-tag { margin-left:5px; padding:0 4px; border-radius:4px; font-size:9px; font-weight:600; line-height:14px; flex-shrink:0; background:#eceef1; color:#6b7280; }
-    .reception .ai-tag { background:rgba(255,255,255,0.24); color:#fff; }
+    .ai-tag { margin-left:5px; padding:0 4px; border-radius:4px; font-size:9px; font-weight:600; line-height:14px; flex-shrink:0; background:rgba(255,255,255,0.24); color:#fff; }
     .ai-disclaimer {
       text-align: center;
       color: #9ca3af;
       font-size: 11px;
       line-height: 1.4;
-      margin: 6px 8px 10px;
+      margin: 0 8px 16px;
     }
     .msg.system {
-      margin-left: auto;
-      margin-right: auto;
+      margin: 0 auto 16px;
       background: transparent;
       color: #9ca3af;
       font-size: 12px;
       text-align: center;
       padding: 6px 10px;
       max-width: 92%;
+      box-shadow: none;
     }
-    .composer { background:#fff; border-top:1px solid #f0f0f2; padding:10px 12px; display:flex; gap:8px; }
+    .composer { background:#fff; border-top:1px solid #e9ebee; padding:10px 12px; display:flex; gap:8px; }
     .input { flex:1; border:1px solid #e4e4e7; border-radius:12px; padding:10px 12px; font-size:14px; color:#1f2937; outline:none; transition:border-color .15s, box-shadow .15s; }
     .input::placeholder { color:#9ca3af; }
     .input:focus { border-color: var(--theme); box-shadow: 0 0 0 3px var(--theme-softer); }
@@ -403,7 +410,7 @@
       var reconnectTimer = null;
       var reconnectAttempt = 0;
       var heartbeatTimer = null;
-      var peerGroup = null; // 最近一组对方消息：{ el, body, peer }
+      var lastGroup = null; // 最近一组消息：{ el, body, key }
       var aiDisclaimerEl = null;
       var ownerAvatarUrl = ''; // 站点主人头像，人工接待时展示
       var agentProfiles = {}; // 接待过本会话的 agent：编号 → { name, avatar_url }
@@ -597,7 +604,7 @@
         var h = normalizeHexColor(color);
         if (h) {
           rootStyle.setProperty('--theme', '#' + h);
-          rootStyle.setProperty('--theme-soft', mixHexWithWhite(h, 0.12));
+          rootStyle.setProperty('--theme-soft', mixHexWithWhite(h, 0.2));
           rootStyle.setProperty('--theme-softer', mixHexWithWhite(h, 0.07));
           return;
         }
@@ -610,7 +617,7 @@
         if (window.CSS && CSS.supports && CSS.supports('color', color) &&
             CSS.supports('color', 'color-mix(in srgb, red 12%, white)')) {
           rootStyle.setProperty('--theme', color);
-          rootStyle.setProperty('--theme-soft', 'color-mix(in srgb, ' + color + ' 12%, white)');
+          rootStyle.setProperty('--theme-soft', 'color-mix(in srgb, ' + color + ' 20%, white)');
           rootStyle.setProperty('--theme-softer', 'color-mix(in srgb, ' + color + ' 7%, white)');
         }
       }
@@ -673,15 +680,24 @@
         return { name: name || t('ai_badge'), url: agent && agent.avatar_url, named: !!name };
       }
 
-      // 头像：图片缺失或加载失败时，人工显示人形图标，agent 显示名字首字
+      // 头像：图片缺失或加载失败时，人显示人形图标，agent 显示名字首字；AI 带角标
       function buildAvatar(profile) {
         var el = document.createElement('span');
         el.className = 'avatar';
+        var box = document.createElement('span');
+        box.className = 'avatar-box';
+        el.appendChild(box);
+        if (!profile.human) {
+          var ai = document.createElement('span');
+          ai.className = 'avatar-ai';
+          ai.textContent = t('ai_badge');
+          el.appendChild(ai);
+        }
         function fallback() {
           if (profile.human) {
-            el.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6z"/></svg>';
+            box.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4.2"/><path d="M3.8 20.5c0-4.2 3.7-6.6 8.2-6.6s8.2 2.4 8.2 6.6z"/></svg>';
           } else {
-            el.textContent = profile.named ? Array.from(profile.name)[0].toUpperCase() : profile.name;
+            box.textContent = Array.from(profile.name)[0].toUpperCase();
           }
         }
         if (!/^https?:\/\//i.test(profile.url || '')) {
@@ -691,10 +707,10 @@
         var img = document.createElement('img');
         img.alt = '';
         img.referrerPolicy = 'no-referrer';
-        img.onerror = function () { img.remove(); el.style.background = ''; fallback(); };
-        el.style.background = 'none'; // 避免图片边缘透出底色
+        img.onerror = function () { img.remove(); box.style.background = ''; fallback(); };
+        box.style.background = 'none'; // 避免图片边缘透出底色
         img.src = profile.url;
-        el.appendChild(img);
+        box.appendChild(img);
         return el;
       }
 
@@ -719,23 +735,26 @@
         if (topAvatar) topAvatar.replaceChildren(buildAvatar(profile));
       }
 
-      // 返回承载对方消息的容器。紧接着同一接待者的上一条时归入同组，否则新起一组并标注头像和名字
-      function peerContainer(kind, agentId) {
-        var peer = kind + ':' + (agentId || '');
-        if (peerGroup && peerGroup.peer === peer && peerGroup.el === msgList.lastElementChild) return peerGroup.body;
-        var profile = peerProfile(kind, agentId);
+      // 返回承载消息的容器。紧接着同一人的上一条时归入同组，否则新起一组并显示头像，对方还显示名字
+      function groupContainer(mine, kind, agentId) {
+        var key = mine ? 'mine' : kind + ':' + (agentId || '');
+        if (lastGroup && lastGroup.key === key && lastGroup.el === msgList.lastElementChild) return lastGroup.body;
+        // 访客侧和来源未知时用人形图标
+        var profile = (mine || !kind) ? { human: true } : peerProfile(kind, agentId);
         var el = document.createElement('div');
-        el.className = 'peer-group';
+        el.className = mine ? 'group is-mine' : 'group';
         el.appendChild(buildAvatar(profile));
         var body = document.createElement('div');
-        body.className = 'peer-body';
-        var head = document.createElement('div');
-        head.className = 'peer-head';
-        fillPeerName(head, profile);
-        body.appendChild(head);
+        body.className = 'group-body';
+        if (profile.name) {
+          var nameEl = document.createElement('div');
+          nameEl.className = 'group-name';
+          nameEl.textContent = profile.name;
+          body.appendChild(nameEl);
+        }
         el.appendChild(body);
         msgList.appendChild(el);
-        peerGroup = { el: el, body: body, peer: peer };
+        lastGroup = { el: el, body: body, key: key };
         return body;
       }
 
@@ -807,7 +826,7 @@
             })(links[i]);
           }
         }
-        var container = (!isSystem && !mine && kind) ? peerContainer(kind, opts.agentId) : msgList;
+        var container = isSystem ? msgList : groupContainer(mine, kind, opts.agentId);
         container.appendChild(el);
         msgList.scrollTop = msgList.scrollHeight;
       }
