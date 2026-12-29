@@ -148,7 +148,9 @@ func HandleDelegateStart(hub HubInterface, conn ConnInterface, pkt *protocol.Pac
 		MaxConsecutiveReplies: maxConsecutive,
 	}
 	broadcastToUser(hub, ctx, userID, protocol.CmdDelegateAck, ack)
-	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, true)
+	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, &protocol.WidgetAgentProfile{
+		ID: agent.ID, Name: agent.AgentName, AvatarURL: agent.AvatarURL,
+	})
 }
 
 func HandleDelegateStop(hub HubInterface, conn ConnInterface, pkt *protocol.Packet) {
@@ -204,11 +206,12 @@ func HandleDelegateStop(hub HubInterface, conn ConnInterface, pkt *protocol.Pack
 		Active:    false,
 	}
 	broadcastToUser(hub, ctx, userID, protocol.CmdDelegateAck, ack)
-	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, false)
+	notifyWidgetReceptionChanged(hub, ctx, payload.SessionID, userID, nil)
 }
 
 // notifyWidgetReceptionChanged 在网站访客会话切换 AI / 人工接待时实时告知访客；其他会话不受影响。
-func notifyWidgetReceptionChanged(hub HubInterface, ctx context.Context, sessionID string, ownerID int64, aiReception bool) {
+// agent 为 nil 表示转为人工接待。
+func notifyWidgetReceptionChanged(hub HubInterface, ctx context.Context, sessionID string, ownerID int64, agent *protocol.WidgetAgentProfile) {
 	var sessions []model.WidgetSession
 	if err := store.DB.Select("visitor_id").
 		Where("session_id = ? AND owner_user_id = ? AND status = ?", sessionID, ownerID, model.WidgetSessionStatusActive).
@@ -222,7 +225,8 @@ func notifyWidgetReceptionChanged(hub HubInterface, ctx context.Context, session
 	}
 	broadcastToUser(hub, ctx, sessions[0].VisitorID, protocol.CmdWidgetReceptionChanged, protocol.WidgetReceptionChangedPayload{
 		SessionID:   sessionID,
-		AIReception: aiReception,
+		AIReception: agent != nil,
+		AIAgent:     agent,
 	})
 }
 

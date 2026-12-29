@@ -13,7 +13,7 @@
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: ui-sans-serif, -apple-system, Segoe UI, sans-serif; color: #1f2937; background: #fff; -webkit-font-smoothing: antialiased; }
-    .wrap { height: 100vh; display: grid; grid-template-rows: 52px 1fr auto; }
+    .wrap { height: 100vh; display: grid; grid-template-rows: 52px 1fr auto; grid-template-columns: minmax(0, 1fr); }
     .top { display:flex; align-items:center; padding:0 12px; color:#fff; background:var(--theme); font-weight:600; font-size:14px; letter-spacing:.01em; }
     .status { margin-left:auto; font-size:11px; opacity:.75; font-weight:400; }
     .close-btn { display:flex; align-items:center; justify-content:center; width:28px; height:28px; border:0; background:transparent; color:rgba(255,255,255,0.85); border-radius:8px; font-size:15px; cursor:pointer; margin-right:6px; flex-shrink:0; transition:background .15s; }
@@ -34,23 +34,29 @@
     .msg ul, .msg ol { margin: 6px 0 6px 18px; padding: 0; }
     .msg blockquote { margin: 8px 0; padding-left: 10px; border-left: 3px solid rgba(17,24,39,0.18); color: #4b5563; }
     .msg img { max-width: 100%; border-radius: 10px; }
-    .ai-badge {
-      display: inline-block;
-      font-size: 10px;
-      font-weight: 700;
-      line-height: 1;
-      padding: 2px 5px;
-      border-radius: 4px;
-      background: #e5e7eb;
-      color: #4b5563;
-      margin: 2px 0 2px 2px;
-      letter-spacing: 0.02em;
-    }
-    .reception { margin:0 auto 0 8px; padding:2px 7px; border-radius:9px; font-size:11px; font-weight:600; line-height:1.4; background:rgba(255,255,255,0.22); white-space:nowrap; flex-shrink:0; }
+    /* 顶部：当前接待者头像，右侧两行为标题和接待者 */
+    .top-avatar { display:flex; margin-right:9px; flex-shrink:0; }
+    .top-avatar:empty { display:none; }
+    .top-avatar .avatar { width:32px; height:32px; font-size:13px; background-color:rgba(255,255,255,0.24); }
+    .top-text { flex:1; min-width:0; line-height:1.3; }
+    .top-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .reception { display:flex; align-items:center; font-size:11px; font-weight:400; }
     .reception:empty { display:none; }
-    .human-badge { background: var(--theme-soft); color: var(--theme); }
-    .owner-avatar { width:20px; height:20px; border-radius:50%; object-fit:cover; vertical-align:middle; margin-right:5px; }
-    .reception .owner-avatar { margin-left:-4px; }
+    .reception .peer-name { opacity:.85; }
+    /* 对方消息：头像在左，名字和气泡在右，同一接待者的连续消息归为一组 */
+    .peer-group { display:flex; align-items:flex-start; gap:8px; margin:14px 0; }
+    .peer-body { flex:1; min-width:0; }
+    .peer-head { display:flex; align-items:center; margin:0 0 4px 2px; font-size:12px; line-height:16px; color:#8a919e; }
+    .peer-body .msg { margin:0 0 6px; max-width:92%; }
+    .peer-body .msg:last-child { margin-bottom:0; }
+    .peer-body .peer { border-radius:16px; }
+    .peer-body .peer-head + .peer { border-top-left-radius:5px; }
+    .avatar { display:flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:50%; overflow:hidden; flex-shrink:0; font-size:14px; font-weight:600; line-height:1; background:var(--theme); color:#fff; }
+    .avatar img { width:100%; height:100%; object-fit:cover; }
+    .avatar svg { width:60%; height:60%; }
+    .peer-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ai-tag { margin-left:5px; padding:0 4px; border-radius:4px; font-size:9px; font-weight:600; line-height:14px; flex-shrink:0; background:#eceef1; color:#6b7280; }
+    .reception .ai-tag { background:rgba(255,255,255,0.24); color:#fff; }
     .ai-disclaimer {
       text-align: center;
       color: #9ca3af;
@@ -105,11 +111,14 @@
   <div class="wrap">
     <div class="top">
       <button class="close-btn" id="closeBtn" type="button" title="Close">✕</button>
-      <span id="topTitleDefault">Online Service</span>
-      <span class="reception" id="reception"></span>
+      <span class="top-avatar" id="topAvatar"></span>
+      <div class="top-text">
+        <div class="top-title" id="topTitle">Online Service</div>
+        <div class="reception" id="reception"></div>
+      </div>
       <button id="callBtn" type="button" title="Voice call"
-        style="margin-left:auto;border:0;background:rgba(255,255,255,0.18);color:#fff;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;display:none;">📞</button>
-      <span class="status" id="status" style="margin-left:8px;">connecting...</span>
+        style="margin-left:8px;flex-shrink:0;border:0;background:rgba(255,255,255,0.18);color:#fff;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;display:none;">📞</button>
+      <span class="status" id="status" style="margin-left:8px;flex-shrink:0;">connecting...</span>
     </div>
     <div class="msgs" id="msgs"></div>
     <div class="composer">
@@ -384,7 +393,7 @@
         if (speakerBtn) speakerBtn.title = t('speaker_toggle');
         if (input) input.placeholder = t('input_placeholder');
         if (sendBtn) sendBtn.textContent = t('send');
-        if (topTitleDefault) topTitleDefault.textContent = t('online_service');
+        if (topTitle) topTitle.textContent = customTitle || t('online_service');
         if (statusEl) statusEl.textContent = t('status_connecting');
       }
 
@@ -394,9 +403,11 @@
       var reconnectTimer = null;
       var reconnectAttempt = 0;
       var heartbeatTimer = null;
-      var lastPeerKind = null; // 上一条对方消息的来源：'ai' | 'human' | ''（未知）；null 表示上一条是访客自己
+      var peerGroup = null; // 最近一组对方消息：{ el, body, peer }
       var aiDisclaimerEl = null;
       var ownerAvatarUrl = ''; // 站点主人头像，人工接待时展示
+      var agentProfiles = {}; // 接待过本会话的 agent：编号 → { name, avatar_url }
+      var currentAgentId = '';
       var welcomeShown = false;
       var msgList = document.getElementById('msgs');
       var input = document.getElementById('input');
@@ -405,7 +416,9 @@
       var receptionEl = document.getElementById('reception');
       var reception = ''; // 当前由谁接待：'ai' | 'human' | ''（服务端未告知）
       var callBtn = document.getElementById('callBtn');
-      var topTitleDefault = document.getElementById('topTitleDefault');
+      var topTitle = document.getElementById('topTitle');
+      var topAvatar = document.getElementById('topAvatar');
+      var customTitle = ''; // 站点或宿主 App 指定的标题
       var lkRoom = null;
       var currentCallId = '';
       var lastIceServers = null; // 缓存服务端下发的 ICE 服务器配置
@@ -652,26 +665,102 @@
         aiDisclaimerEl = null;
       }
 
-      // 写入"AI / 人工客服"标签；人工时带上站点主人头像，头像缺失或加载失败则只显示文字
-      function fillKindLabel(el, kind) {
-        el.textContent = t(kind === 'ai' ? 'ai_badge' : 'human_badge');
-        if (kind !== 'human' || !/^https?:\/\//i.test(ownerAvatarUrl)) return;
+      // 接待者的展示信息。AI 为 agent 的名字和头像，人工为"人工客服"和站点主人头像；agent 资料未知时名字为 AI
+      function peerProfile(kind, agentId) {
+        if (kind === 'human') return { name: t('human_badge'), url: ownerAvatarUrl, human: true };
+        var agent = agentProfiles[agentId];
+        var name = agent ? String(agent.name || '').trim() : '';
+        return { name: name || t('ai_badge'), url: agent && agent.avatar_url, named: !!name };
+      }
+
+      // 头像：图片缺失或加载失败时，人工显示人形图标，agent 显示名字首字
+      function buildAvatar(profile) {
+        var el = document.createElement('span');
+        el.className = 'avatar';
+        function fallback() {
+          if (profile.human) {
+            el.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6z"/></svg>';
+          } else {
+            el.textContent = profile.named ? Array.from(profile.name)[0].toUpperCase() : profile.name;
+          }
+        }
+        if (!/^https?:\/\//i.test(profile.url || '')) {
+          fallback();
+          return el;
+        }
         var img = document.createElement('img');
-        img.className = 'owner-avatar';
         img.alt = '';
         img.referrerPolicy = 'no-referrer';
-        img.onerror = function () { img.remove(); };
-        img.src = ownerAvatarUrl;
-        el.insertBefore(img, el.firstChild);
+        img.onerror = function () { img.remove(); el.style.background = ''; fallback(); };
+        el.style.background = 'none'; // 避免图片边缘透出底色
+        img.src = profile.url;
+        el.appendChild(img);
+        return el;
+      }
+
+      // 名字；有名字的 agent 后面带 AI 标签
+      function fillPeerName(el, profile) {
+        el.textContent = '';
+        var nameEl = document.createElement('span');
+        nameEl.className = 'peer-name';
+        nameEl.textContent = profile.name;
+        el.appendChild(nameEl);
+        if (profile.named) {
+          var tag = document.createElement('span');
+          tag.className = 'ai-tag';
+          tag.textContent = t('ai_badge');
+          el.appendChild(tag);
+        }
+      }
+
+      function showReception(kind, agentId) {
+        var profile = peerProfile(kind, agentId);
+        if (receptionEl) fillPeerName(receptionEl, profile);
+        if (topAvatar) topAvatar.replaceChildren(buildAvatar(profile));
+      }
+
+      // 返回承载对方消息的容器。紧接着同一接待者的上一条时归入同组，否则新起一组并标注头像和名字
+      function peerContainer(kind, agentId) {
+        var peer = kind + ':' + (agentId || '');
+        if (peerGroup && peerGroup.peer === peer && peerGroup.el === msgList.lastElementChild) return peerGroup.body;
+        var profile = peerProfile(kind, agentId);
+        var el = document.createElement('div');
+        el.className = 'peer-group';
+        el.appendChild(buildAvatar(profile));
+        var body = document.createElement('div');
+        body.className = 'peer-body';
+        var head = document.createElement('div');
+        head.className = 'peer-head';
+        fillPeerName(head, profile);
+        body.appendChild(head);
+        el.appendChild(body);
+        msgList.appendChild(el);
+        peerGroup = { el: el, body: body, peer: peer };
+        return body;
+      }
+
+      function rememberAgent(agent) {
+        if (agent && agent.id) agentProfiles[String(agent.id)] = agent;
+      }
+
+      // AI 回复来自哪个 agent；消息没带编号时，仅在接待过的 agent 只有一个时才能确定
+      function agentIdOf(m) {
+        var extra = parseExtra(m);
+        if (extra && extra.agent_id) return String(extra.agent_id);
+        if (extra && extra.speaker_role) return '';
+        var ids = Object.keys(agentProfiles);
+        return ids.length === 1 ? ids[0] : '';
+      }
+
+      function parseExtra(m) {
+        if (typeof m.extra !== 'string') return m.extra;
+        try { return JSON.parse(m.extra); } catch (_) { return null; }
       }
 
       // 判断对方消息来自 AI 还是真人。AI 代接时 sender 仍是站点主人，只能靠服务端写入的来源标记区分。
       function peerKindOf(m) {
         if (Number(m.sender_type) === 2) return 'ai';
-        var extra = m.extra;
-        if (typeof extra === 'string') {
-          try { extra = JSON.parse(extra); } catch (_) { extra = null; }
-        }
+        var extra = parseExtra(m);
         if (!extra) return 'human';
         // 通话转写里真人说的话同样带代接标记，以说话人角色为准
         if (extra.speaker_role) return extra.speaker_role === 'ai_bot' ? 'ai' : 'human';
@@ -679,33 +768,27 @@
       }
 
       // 更新接待方式。首次只显示状态；对话中途变化（含断线期间）时在聊天区提示访客
-      function setReception(aiReception) {
+      function setReception(aiReception, agentId) {
         if (typeof aiReception !== 'boolean') return;
         var next = aiReception ? 'ai' : 'human';
+        currentAgentId = aiReception ? String(agentId || '') : '';
+        showReception(next, currentAgentId);
         if (next === reception) return;
         var switched = reception !== '';
         reception = next;
-        if (receptionEl) fillKindLabel(receptionEl, next);
         if (next === 'human') removeAiDisclaimer();
         if (switched) {
           append(t(next === 'ai' ? 'switched_to_ai' : 'switched_to_human'), false, { system: true });
-          lastPeerKind = null; // 切换后的第一条回复重新标注来源
           if (next === 'ai') appendAiDisclaimerOnce();
         }
       }
 
-      // opts.kind：对方消息的来源，'ai' | 'human'；连续同来源只标一次，AI 与人工切换时重新标注
+      // opts.kind：对方消息的来源，'ai' | 'human'；opts.agentId：AI 回复的 agent。
       function append(text, mine, opts) {
         if (!text) return;
         opts = opts || {};
         var isSystem = !!opts.system;
         var kind = opts.kind || '';
-        if (!isSystem && !mine && kind && kind !== lastPeerKind) {
-          var badge = document.createElement('div');
-          badge.className = kind === 'ai' ? 'ai-badge' : 'ai-badge human-badge';
-          fillKindLabel(badge, kind);
-          msgList.appendChild(badge);
-        }
         var el = document.createElement('div');
         el.className = isSystem ? 'msg system' : ('msg ' + (mine ? 'mine' : 'peer'));
         el.innerHTML = renderMarkdownToSafeHTML(text);
@@ -724,10 +807,8 @@
             })(links[i]);
           }
         }
-        msgList.appendChild(el);
-        if (!isSystem) {
-          lastPeerKind = mine ? null : kind;
-        }
+        var container = (!isSystem && !mine && kind) ? peerContainer(kind, opts.agentId) : msgList;
+        container.appendChild(el);
         msgList.scrollTop = msgList.scrollHeight;
       }
 
@@ -744,7 +825,7 @@
         var kind = mine ? '' : peerKindOf(m);
         // 人工接待期间不提示，历史里的 AI 回复仍逐条标注来源
         if (kind === 'ai') appendAiDisclaimerOnce();
-        append(m.content, mine, { kind: kind });
+        append(m.content, mine, { kind: kind, agentId: kind === 'ai' ? agentIdOf(m) : '' });
       }
 
       function sendPacket(cmd, payload) {
@@ -807,12 +888,13 @@
               setStatus(t('status_online'));
               if (callBtn && cfg && cfg.voice_enabled) callBtn.style.display = 'inline-block';
               ownerAvatarUrl = String(packet.payload.owner_avatar_url || '');
-              setReception(packet.payload.ai_reception);
+              (packet.payload.ai_agents || []).forEach(rememberAgent);
+              setReception(packet.payload.ai_reception, packet.payload.ai_agent_id);
               syncCursor = '0';
               sendPacket('pull_sync', { last_inbox_seq: '0' });
               if (cfg.welcome && !welcomeShown) {
                 welcomeShown = true;
-                append(cfg.welcome, false, { kind: reception });
+                append(cfg.welcome, false, { kind: reception, agentId: currentAgentId });
               }
               if (reception === 'ai') appendAiDisclaimerOnce();
             } else {
@@ -840,7 +922,10 @@
           }
           if (packet.cmd === 'widget_reception_changed') {
             var rp = packet.payload || {};
-            if (rp.session_id === cfg.session_id) setReception(rp.ai_reception);
+            if (rp.session_id === cfg.session_id) {
+              rememberAgent(rp.ai_agent);
+              setReception(rp.ai_reception, rp.ai_agent && rp.ai_agent.id);
+            }
             return;
           }
           if (packet.cmd === 'pull_sync_resp') {
@@ -1075,18 +1160,12 @@
         if (cfg.theme_color) {
           applyThemeColor(cfg.theme_color);
         }
-        if (cfg.title) {
-          if (topTitleDefault) topTitleDefault.style.display = 'none';
-          var topEl = document.querySelector('.top');
-          if (topEl) {
-            for (var i = topEl.childNodes.length - 1; i >= 0; i--) {
-              if (topEl.childNodes[i].nodeType === 3) { topEl.removeChild(topEl.childNodes[i]); }
-            }
-            var titleNode = document.createTextNode(cfg.title);
-            var ref = topEl.querySelector('.close-btn');
-            topEl.insertBefore(titleNode, ref ? ref.nextSibling : topEl.firstChild);
-          }
-        }
+        if (cfg.title) setTitle(cfg.title);
+      }
+
+      function setTitle(title) {
+        customTitle = title;
+        if (topTitle) topTitle.textContent = title;
       }
 
       function handleClose() {
@@ -1265,15 +1344,7 @@
           visitorEmail: (hashParams.get('visitor_email') || '').trim()
         };
         if (appParams.themeColor) applyThemeColor(appParams.themeColor);
-        if (appParams.title) {
-          if (topTitleDefault) topTitleDefault.style.display = 'none';
-          var topEl = document.querySelector('.top');
-          if (topEl) {
-            var titleNode = document.createTextNode(appParams.title);
-            var ref = topEl.querySelector('.close-btn');
-            topEl.insertBefore(titleNode, ref ? ref.nextSibling : topEl.firstChild);
-          }
-        }
+        if (appParams.title) setTitle(appParams.title);
         window.grixWidget = {
           setVisible: function (visible) {
             appVisible = !!visible;

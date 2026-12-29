@@ -439,5 +439,8 @@ func TestHandleDelegateSwitchNotifiesWidgetVisitor(t *testing.T) {
 		if !ok || got.SessionID != widgetSession || got.AIReception != wantAI {
 			t.Fatalf("packet %d = %+v, want ai=%v", i, visitor.sent[i].payload, wantAI)
 		}
+		if wantAI != (got.AIAgent != nil) || (wantAI && (got.AIAgent.ID != agentID || got.AIAgent.Name != "bot")) {
+			t.Fatalf("packet %d agent = %+v, want ai=%v", i, got.AIAgent, wantAI)
+		}
 	}
 }

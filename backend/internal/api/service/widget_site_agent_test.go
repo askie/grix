@@ -247,7 +247,7 @@ func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 	if got := boundTextAgent(first.SessionID); got != 0 {
 		t.Fatalf("text agent = %d, want none", got)
 	}
-	if WidgetTextAgentActive(siteAgentOwner, first.SessionID) {
+	if WidgetTextAgentID(siteAgentOwner, first.SessionID) != 0 {
 		t.Fatal("visitor must be told a human is replying")
 	}
 	if got, ok := ResolveSessionVoiceAgentID(siteAgentOwner, first.SessionID); !ok || got != 2 {
@@ -266,7 +266,7 @@ func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 		t.Fatalf("follow default: %v", err)
 	}
 	second := initAgentVisitor(t, site, "vk_b")
-	if got := boundTextAgent(second.SessionID); got != 1 || !WidgetTextAgentActive(siteAgentOwner, second.SessionID) {
+	if got := boundTextAgent(second.SessionID); got != 1 || WidgetTextAgentID(siteAgentOwner, second.SessionID) != 1 {
 		t.Fatalf("text agent = %d, want active account default", got)
 	}
 	// 账号没有默认文字 agent 时仍可保存，由人工接待
@@ -373,5 +373,21 @@ func TestWidgetSiteAgents_TextOffAppliesAtVisitorInit(t *testing.T) {
 	initAgentVisitor(t, site, "vk_a")
 	if got := boundTextAgent(visitor.SessionID); got != 0 {
 		t.Fatalf("text agent = %d, want none", got)
+	}
+}
+
+// 访客页面拿到的是接待过本会话的 agent，换掉的旧 agent 也在内，不含其他 agent。
+func TestWidgetAgentProfiles_CurrentAndPast(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	store.DB.Model(&model.Agent{}).Where("id = ?", 11).Update("avatar_url", "https://cdn.example.com/11.jpg")
+	visitor := initAgentVisitor(t, createAgentSite(t, optionalAgent(11), OptionalStringUpdate{}), "vk_a")
+	store.DB.Create(&model.DelegationLog{SessionID: visitor.SessionID, UserID: siteAgentOwner, AgentID: 1, Action: "update"})
+
+	got := WidgetAgentProfiles(siteAgentOwner, visitor.SessionID, 1)
+	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 11 || got[1].Name != "11" || got[1].AvatarURL != "https://cdn.example.com/11.jpg" {
+		t.Fatalf("profiles = %+v", got)
+	}
+	if got := WidgetAgentProfiles(siteAgentOwner, "no-agent-session", 0); len(got) != 0 {
+		t.Fatalf("human-only session profiles = %+v", got)
 	}
 }

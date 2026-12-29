@@ -274,6 +274,16 @@ type AuthAckPayload struct {
 	AIReception *bool `json:"ai_reception,omitempty"`
 	// OwnerAvatarURL 仅对网站访客下发：人工接待时展示的站点主人头像。
 	OwnerAvatarURL string `json:"owner_avatar_url,omitempty"`
+	// AIAgentID 与 AIAgents 仅对网站访客下发：当前接待的 agent，以及接待过该会话的 agent 的公开资料。
+	AIAgentID int64                `json:"ai_agent_id,string,omitempty"`
+	AIAgents  []WidgetAgentProfile `json:"ai_agents,omitempty"`
+}
+
+// WidgetAgentProfile 是可向网站访客公开的 agent 资料。
+type WidgetAgentProfile struct {
+	ID        int64  `json:"id,string"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 type SyncResumePayload struct {
@@ -1336,6 +1346,8 @@ type WidgetSessionClosedPayload struct {
 type WidgetReceptionChangedPayload struct {
 	SessionID   string `json:"session_id"`
 	AIReception bool   `json:"ai_reception"`
+	// AIAgent is the agent now serving; omitted when a human serves.
+	AIAgent *WidgetAgentProfile `json:"ai_agent,omitempty"`
 }
 
 // AgentSessionBindingsListPayload is the client→server session bindings list request.
