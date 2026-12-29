@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "Agente de texto",
   "settings_widget_sites_voice_agent": "Agente de voz",
   "settings_widget_sites_agent_follow_default": "Usar el predeterminado de la cuenta",
+  "settings_widget_sites_voice_off": "Ninguno (voz desactivada)",
+  "settings_widget_sites_text_agent_required": "Elige un agente de texto o configura primero el predeterminado de la cuenta",
   "settings_widget_sites_text_agent_hint": "Los cambios solo se aplican a los chats nuevos de visitantes",
   "settings_widget_sites_voice_agent_hint": "El agente de voz debe tener activado «Permitir llamadas de visitantes/clientes»",
   "settings_widget_sites_agent_unavailable": "El agente seleccionado ya no está disponible. Elige otro",

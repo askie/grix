@@ -14,6 +14,44 @@ import (
 // ErrWidgetSiteAgentInvalid 表示站点指定的 agent 不存在、不可用、无权使用或类型不符。
 var ErrWidgetSiteAgentInvalid = errors.New("widget site agent invalid")
 
+// ErrWidgetSiteTextAgentRequired 表示站点既没指定文字 agent，账号也没有可用的默认文字 agent。
+var ErrWidgetSiteTextAgentRequired = errors.New("widget site text agent required")
+
+// widgetSiteVoiceOff 是 voice_agent_id 的保留值：站点明确不设置语音客服，也不继承账号默认。
+const widgetSiteVoiceOff int64 = 0
+
+// resolveWidgetSiteTextAgent 计算站点文字 agent 的新值。文字接待不允许落空：
+// 选择跟随账号默认时，账号必须已有可用的默认文字 agent。
+func resolveWidgetSiteTextAgent(ownerID int64, current *int64, update OptionalStringUpdate) (*int64, error) {
+	next, err := resolveWidgetSiteAgentUpdate(ownerID, current, update, validateWidgetSiteTextAgent)
+	if err != nil || !update.Set || next != nil {
+		return next, err
+	}
+	defaultID, ok, err := loadUserAutoDelegateAgentID(ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrWidgetSiteTextAgentRequired
+	}
+	if err := validateAutoDelegateAgent(ownerID, defaultID); err != nil {
+		if isAgentSelectionError(err) {
+			return nil, ErrWidgetSiteTextAgentRequired
+		}
+		return nil, err
+	}
+	return nil, nil
+}
+
+// resolveWidgetSiteVoiceAgent 计算站点语音 agent 的新值："0" 不设置，空串跟随账号默认。
+func resolveWidgetSiteVoiceAgent(ownerID int64, current *int64, update OptionalStringUpdate) (*int64, error) {
+	if update.Set && update.Value != nil && strings.TrimSpace(*update.Value) == "0" {
+		off := widgetSiteVoiceOff
+		return &off, nil
+	}
+	return resolveWidgetSiteAgentUpdate(ownerID, current, update, validateVoiceAutoDelegateAgent)
+}
+
 // resolveWidgetSiteAgentUpdate 计算站点 agent 字段的新值：未携带保留原值，null/空串清空。
 // 值未变化时不重新校验，避免已失效的 agent 挡住站点其他字段的编辑。
 func resolveWidgetSiteAgentUpdate(
@@ -85,7 +123,7 @@ func VoiceDelegateKey(sessionID string, userID int64) string {
 
 // ResolveSessionVoiceAgentID 解析 userID 在该会话的语音托管 agent，优先级：
 // 会话级手动指定 > 访客会话所属站点指定 > 账号级默认。
-// 站点已指定但失效时返回 false，不回退账号默认。
+// 站点明确不设置语音、或指定的 agent 已失效时返回 false，不回退账号默认。
 func ResolveSessionVoiceAgentID(userID int64, sessionID string) (int64, bool) {
 	sessionID = strings.TrimSpace(sessionID)
 	if store.RDB != nil && sessionID != "" {
@@ -106,6 +144,9 @@ func ResolveSessionVoiceAgentID(userID int64, sessionID string) (int64, bool) {
 		}
 		if len(sites) > 0 && sites[0].VoiceAgentID != nil {
 			agentID := *sites[0].VoiceAgentID
+			if agentID == widgetSiteVoiceOff {
+				return 0, false
+			}
 			if err := validateVoiceAutoDelegateAgent(userID, agentID); err != nil {
 				logger.L.Warnf("widget site voice agent unavailable site=%d session=%s agent=%d: %v",
 					sites[0].ID, sessionID, agentID, err)

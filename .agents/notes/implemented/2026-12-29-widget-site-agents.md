@@ -9,6 +9,9 @@ delegate agents, so an owner could not run different agents on different sites.
 
 - `widget_sites.text_agent_id` and `widget_sites.voice_agent_id` are nullable.
   `NULL` means "follow the account default", so existing sites are unchanged.
+- `voice_agent_id = 0` means the owner turned voice off for the site. It does not
+  inherit the account default. Text has no such option: saving "follow the
+  account default" is rejected when the account has no usable default text agent.
 - Precedence is session choice, then site agent, then account default. The
   voice-button check and the call handler share `ResolveSessionVoiceAgentID`.
 - The text agent is bound to the session at visitor init and an existing binding
@@ -17,7 +20,7 @@ delegate agents, so an owner could not run different agents on different sites.
 - A configured agent that is deleted, disabled, or no longer shared does not
   fall back to the account default. The site API flags it as unavailable.
 - Site updates that omit the fields keep them; `null` or an empty string clears
-  them. An unchanged agent is not revalidated, so a stale agent cannot block
+  them (back to the account default). An unchanged agent is not revalidated, so a stale agent cannot block
   other site edits.
 
 ## Alternatives

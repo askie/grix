@@ -830,6 +830,8 @@
   "settings_widget_sites_text_agent": "Text agent",
   "settings_widget_sites_voice_agent": "Voice agent",
   "settings_widget_sites_agent_follow_default": "Use account default",
+  "settings_widget_sites_voice_off": "None (voice off)",
+  "settings_widget_sites_text_agent_required": "Choose a text agent, or set an account default under Text Delegation first",
   "settings_widget_sites_text_agent_hint": "Changes apply to new visitor chats only",
   "settings_widget_sites_voice_agent_hint": "The voice agent must have \"Allow visitor/customer calls\" turned on",
   "settings_widget_sites_agent_unavailable": "The selected agent is no longer available. Choose another one",

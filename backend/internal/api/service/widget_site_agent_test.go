@@ -208,3 +208,58 @@ func TestWidgetSiteAgents_UpdateSemantics(t *testing.T) {
 		t.Fatalf("fields must be cleared: %+v err=%v", detail, err)
 	}
 }
+
+func TestWidgetSiteAgents_VoiceOffDoesNotInheritAccountDefault(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	site := createAgentSite(t, OptionalStringUpdate{}, optionalAgent(0))
+	if site.VoiceAgentID == nil || *site.VoiceAgentID != 0 || site.VoiceAgentUnavailable {
+		t.Fatalf("voice off must be explicit and not flagged: %+v", site)
+	}
+	visitor := initAgentVisitor(t, site, "vk_a")
+	if got, ok := ResolveSessionVoiceAgentID(siteAgentOwner, visitor.SessionID); ok || visitor.VoiceEnabled {
+		t.Fatalf("voice must be off, got %d enabled=%v", got, visitor.VoiceEnabled)
+	}
+	if got := boundTextAgent(visitor.SessionID); got != 1 {
+		t.Fatalf("text agent = %d, want account default", got)
+	}
+	// 未携带保留，空串恢复跟随默认
+	dto, err := updateAgentSite(site, OptionalStringUpdate{}, OptionalStringUpdate{})
+	if err != nil || dto.VoiceAgentID == nil || *dto.VoiceAgentID != 0 {
+		t.Fatalf("omitted voice must stay off: %+v err=%v", dto, err)
+	}
+	blank := ""
+	if _, err := updateAgentSite(site, OptionalStringUpdate{}, OptionalStringUpdate{Set: true, Value: &blank}); err != nil {
+		t.Fatalf("follow default: %v", err)
+	}
+	if got, ok := ResolveSessionVoiceAgentID(siteAgentOwner, visitor.SessionID); !ok || got != 2 {
+		t.Fatalf("voice = %d,%v want account default", got, ok)
+	}
+}
+
+func TestWidgetSiteAgents_TextAgentRequired(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	site := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	blank := ""
+	follow := OptionalStringUpdate{Set: true, Value: &blank}
+
+	if _, err := updateAgentSite(site, optionalAgent(0), OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteAgentInvalid) {
+		t.Fatalf("text has no off option, err = %v", err)
+	}
+	// 账号默认 agent 失效或未设置时，不能跟随默认
+	store.DB.Model(&model.Agent{}).Where("id = 1").Update("status", 3)
+	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
+		t.Fatalf("stale default: err = %v", err)
+	}
+	store.DB.Model(&model.UserSetting{}).Where("user_id = ?", siteAgentOwner).Update("auto_delegate_agent_id", nil)
+	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
+		t.Fatalf("missing default: err = %v", err)
+	}
+	if _, err := WidgetSiteCreate(WidgetSiteCreateInput{
+		OwnerUserID: siteAgentOwner, SiteName: "S", AllowedOrigins: []string{"https://s.example.com"}, TextAgentID: follow,
+	}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
+		t.Fatalf("create: err = %v", err)
+	}
+	if _, err := updateAgentSite(site, optionalAgent(11), OptionalStringUpdate{}); err != nil {
+		t.Fatalf("explicit agent must work: %v", err)
+	}
+}

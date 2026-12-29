@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "Text-Agent",
   "settings_widget_sites_voice_agent": "Sprach-Agent",
   "settings_widget_sites_agent_follow_default": "Kontostandard verwenden",
+  "settings_widget_sites_voice_off": "Keiner (Sprache aus)",
+  "settings_widget_sites_text_agent_required": "Wählen Sie einen Text-Agenten oder legen Sie zuerst einen Kontostandard fest",
   "settings_widget_sites_text_agent_hint": "Änderungen gelten nur für neue Besucherchats",
   "settings_widget_sites_voice_agent_hint": "Beim Sprach-Agenten muss „Besucher-/Kundenanrufe erlauben“ aktiviert sein",
   "settings_widget_sites_agent_unavailable": "Der gewählte Agent ist nicht mehr verfügbar. Bitte einen anderen wählen",

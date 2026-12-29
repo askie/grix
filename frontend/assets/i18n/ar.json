@@ -868,6 +868,8 @@
   "settings_widget_sites_text_agent": "وكيل النص",
   "settings_widget_sites_voice_agent": "وكيل الصوت",
   "settings_widget_sites_agent_follow_default": "استخدام الإعداد الافتراضي للحساب",
+  "settings_widget_sites_voice_off": "بدون (إيقاف الصوت)",
+  "settings_widget_sites_text_agent_required": "اختر وكيل نص أو عيّن أولًا الوكيل الافتراضي للحساب",
   "settings_widget_sites_text_agent_hint": "تسري التغييرات على محادثات الزوار الجديدة فقط",
   "settings_widget_sites_voice_agent_hint": "يجب تفعيل «السماح بمكالمات الزوار» لوكيل الصوت",
   "settings_widget_sites_agent_unavailable": "الوكيل المحدد لم يعد متاحًا. اختر وكيلًا آخر",

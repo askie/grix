@@ -145,6 +145,8 @@ void main() {
         'settings_widget_sites_text_agent',
         'settings_widget_sites_voice_agent',
         'settings_widget_sites_agent_follow_default',
+        'settings_widget_sites_voice_off',
+        'settings_widget_sites_text_agent_required',
         'settings_widget_sites_text_agent_hint',
         'settings_widget_sites_voice_agent_hint',
         'settings_widget_sites_agent_unavailable',

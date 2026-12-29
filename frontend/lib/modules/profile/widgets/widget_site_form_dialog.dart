@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../../../data/providers/agent_service.dart';
 import '../../../data/providers/session_service.dart';
+import '../../../data/providers/user_settings_service.dart';
 import '../../../shared/utils/toast_util.dart';
 import '../../../shared/widgets/multi_locale_text_field.dart';
 
@@ -24,6 +27,8 @@ class WidgetSiteFormResult {
 
   /// 空串表示跟随账号默认。
   final String textAgentId;
+
+  /// 空串表示跟随账号默认，[WidgetSiteModel.voiceOff] 表示不设置语音。
   final String voiceAgentId;
 }
 
@@ -98,8 +103,19 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
   }
 
   Future<void> _refreshAgents() async {
+    if (Get.isRegistered<UserSettingsService>()) {
+      unawaited(Get.find<UserSettingsService>().ensureSyncedWithCurrentUser());
+    }
     await _agentService?.loadAgents();
     if (mounted) setState(() {});
+  }
+
+  /// 仅在设置已加载完成时判定缺失；加载中交由后端校验。
+  bool get _accountTextAgentMissing {
+    if (!Get.isRegistered<UserSettingsService>()) return false;
+    final settings = Get.find<UserSettingsService>();
+    return !settings.isLoading.value &&
+        settings.autoDelegateAgentId.value.trim().isEmpty;
   }
 
   Widget _buildAgentField({
@@ -140,8 +156,18 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
+        if (voice)
+          DropdownMenuItem(
+            value: WidgetSiteModel.voiceOff,
+            child: Text(
+              'settings_widget_sites_voice_off'.tr,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         // 已失效或列表未加载到的已选 agent 仍保留为选项，避免编辑时丢失配置。
-        if (value.isNotEmpty && !known)
+        if (value.isNotEmpty &&
+            !known &&
+            !(voice && value == WidgetSiteModel.voiceOff))
           DropdownMenuItem(
             value: value,
             child: Text('Agent $value', overflow: TextOverflow.ellipsis),
@@ -202,6 +228,11 @@ class _WidgetSiteFormDialogState extends State<WidgetSiteFormDialog> {
         .toList(growable: false);
     if (name.isEmpty || (origins.isEmpty && apps.isEmpty)) {
       CustomToast.show('settings_widget_sites_validate'.tr);
+      return;
+    }
+    // 文字接待不允许落空：跟随默认时账号必须已设置默认文字 agent。
+    if (_textAgentId.isEmpty && _accountTextAgentMissing) {
+      CustomToast.show('settings_widget_sites_text_agent_required'.tr);
       return;
     }
     final cfg = WidgetDisplayConfig(
