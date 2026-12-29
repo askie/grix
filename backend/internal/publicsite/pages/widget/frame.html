@@ -710,11 +710,20 @@
         msgList.scrollTop = msgList.scrollHeight;
       }
 
+      // 每次重连都会从头拉取历史，按 msg_id 去重，只补上断线期间漏收的消息
+      var shownMsgIds = {};
+      var syncCursor = '0'; // 本轮历史拉取的翻页位置
       function appendMessage(m, mine) {
+        if (!m.content) return;
+        var msgId = String(m.msg_id || '0');
+        if (msgId !== '0') {
+          if (shownMsgIds[msgId]) return;
+          shownMsgIds[msgId] = true;
+        }
         var kind = mine ? '' : peerKindOf(m);
         // 人工接待不提示；一旦出现 AI 内容（含历史消息、语音转写）就补上提示
-        if (kind === 'ai' && m.content) appendAiDisclaimerOnce();
-        append(m.content || '', mine, { kind: kind });
+        if (kind === 'ai') appendAiDisclaimerOnce();
+        append(m.content, mine, { kind: kind });
       }
 
       function sendPacket(cmd, payload) {
@@ -777,6 +786,7 @@
               setStatus(t('status_online'));
               if (callBtn && cfg && cfg.voice_enabled) callBtn.style.display = 'inline-block';
               setReception(packet.payload.ai_reception);
+              syncCursor = '0';
               sendPacket('pull_sync', { last_inbox_seq: '0' });
               if (cfg.welcome && !welcomeShown) {
                 welcomeShown = true;
@@ -818,6 +828,12 @@
               var mine = String(m.sender_id || '') === String(cfg.visitor_id || '');
               appendMessage(m, mine);
             });
+            // 服务端每次最多返回 100 条，继续往后翻直到最新；游标不前进则停止
+            var last = msgs.length ? String(msgs[msgs.length - 1].inbox_seq || '0') : '0';
+            if (p.has_more && last !== '0' && last !== syncCursor) {
+              syncCursor = last;
+              sendPacket('pull_sync', { last_inbox_seq: last });
+            }
             return;
           }
           if (packet.cmd === 'call:invite_ack') {
