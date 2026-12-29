@@ -446,18 +446,8 @@ func checkDelegates(
 			if dispatchToOwner {
 				enforceRateLimit := !(sessionType == 2 && ownerTargeted && !meta.IsDelegateOrigin)
 				if enforceRateLimit {
-					rateLimitKey := fmt.Sprintf("im:delegate:rate:human:%s:%d", sessionID, m.MemberID)
-					rateTTL := delegateHumanRateTTL
-					if allowSelf {
-						// 语音转写节奏：ASR debounce 已聚合句子，相邻两段表达可短于常规阈值
-						rateTTL = delegateVoiceRateTTL
-					}
-					if meta.IsDelegateOrigin {
-						rateLimitKey = fmt.Sprintf("im:delegate:rate:auto:%s:%d", sessionID, m.MemberID)
-						rateTTL = delegateAutoRateTTL
-					}
-					if ok, _ := store.RDB.SetNX(ctx, rateLimitKey, 1, rateTTL).Result(); !ok {
-						logger.L.Debugf("[DebugDelegate] rate limited session=%s owner=%d ratelimit_key=%s", sessionID, m.MemberID, rateLimitKey)
+					if !allowDelegateTrigger(ctx, sessionID, m.MemberID, sessionType, allowSelf, meta.IsDelegateOrigin) {
+						logger.L.Debugf("[DebugDelegate] rate limited session=%s owner=%d", sessionID, m.MemberID)
 						dispatchToOwner = false
 					}
 				}
@@ -583,17 +573,8 @@ func checkDelegates(
 
 		enforceRateLimit := !(sessionType == 2 && ownerTargeted && !meta.IsDelegateOrigin)
 		if enforceRateLimit {
-			rateLimitKey := fmt.Sprintf("im:delegate:rate:human:%s:%d", sessionID, m.MemberID)
-			rateTTL := delegateHumanRateTTL
-			if allowSelf {
-				rateTTL = delegateVoiceRateTTL
-			}
-			if meta.IsDelegateOrigin {
-				rateLimitKey = fmt.Sprintf("im:delegate:rate:auto:%s:%d", sessionID, m.MemberID)
-				rateTTL = delegateAutoRateTTL
-			}
-			if ok, _ := store.RDB.SetNX(ctx, rateLimitKey, 1, rateTTL).Result(); !ok {
-				logger.L.Debugf("[DebugDelegate] rate limited session=%s owner=%d ratelimit_key=%s", sessionID, m.MemberID, rateLimitKey)
+			if !allowDelegateTrigger(ctx, sessionID, m.MemberID, sessionType, allowSelf, meta.IsDelegateOrigin) {
+				logger.L.Debugf("[DebugDelegate] rate limited session=%s owner=%d", sessionID, m.MemberID)
 				continue
 			}
 		}
@@ -774,6 +755,7 @@ func buildDelegateAPIEvent(
 		CreatedAt:       eventCreatedAt,
 	}
 	wsagentapi.ApplyStructuredMessagePayload(&event, msgType, extraRaw)
+	wsagentapi.NeutralizeDelegatedControlText(&event)
 	return event
 }
 
