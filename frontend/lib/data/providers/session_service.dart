@@ -313,6 +313,10 @@ class WidgetSiteModel {
     required this.createdAt,
     required this.updatedAt,
     this.displayConfig = const WidgetDisplayConfig(),
+    this.textAgentId = '',
+    this.voiceAgentId = '',
+    this.textAgentUnavailable = false,
+    this.voiceAgentUnavailable = false,
   });
 
   final String id;
@@ -321,6 +325,14 @@ class WidgetSiteModel {
   final List<String> allowedOrigins;
   final List<String> allowedApps;
   final WidgetDisplayConfig displayConfig;
+
+  /// 站点指定的接待 agent；空串表示跟随账号默认。
+  final String textAgentId;
+  final String voiceAgentId;
+
+  /// 已指定的 agent 被删除、停用或取消共享。
+  final bool textAgentUnavailable;
+  final bool voiceAgentUnavailable;
   final int status;
   final int createdAt;
   final int updatedAt;
@@ -348,6 +360,10 @@ class WidgetSiteModel {
       displayConfig: rawCfg is Map<String, dynamic>
           ? WidgetDisplayConfig.fromJson(rawCfg)
           : const WidgetDisplayConfig(),
+      textAgentId: (json['text_agent_id'] ?? '').toString().trim(),
+      voiceAgentId: (json['voice_agent_id'] ?? '').toString().trim(),
+      textAgentUnavailable: json['text_agent_unavailable'] == true,
+      voiceAgentUnavailable: json['voice_agent_unavailable'] == true,
       status: _toStaticInt(json['status']),
       createdAt: _toStaticInt(json['created_at']),
       updatedAt: _toStaticInt(json['updated_at']),
@@ -1043,11 +1059,15 @@ class SessionService extends GetxService {
     required List<String> allowedOrigins,
     List<String> allowedApps = const <String>[],
     WidgetDisplayConfig? displayConfig,
+    String? textAgentId,
+    String? voiceAgentId,
   }) => _basicApi.createWidgetSite(
     siteName: siteName,
     allowedOrigins: allowedOrigins,
     allowedApps: allowedApps,
     displayConfig: displayConfig,
+    textAgentId: textAgentId,
+    voiceAgentId: voiceAgentId,
   );
 
   Future<WidgetSiteDetailResult> fetchWidgetSiteDetail(String siteId) =>
@@ -1060,6 +1080,8 @@ class SessionService extends GetxService {
     List<String> allowedApps = const <String>[],
     required int status,
     WidgetDisplayConfig? displayConfig,
+    String? textAgentId,
+    String? voiceAgentId,
   }) => _basicApi.updateWidgetSite(
     id: id,
     siteName: siteName,
@@ -1067,6 +1089,8 @@ class SessionService extends GetxService {
     allowedApps: allowedApps,
     status: status,
     displayConfig: displayConfig,
+    textAgentId: textAgentId,
+    voiceAgentId: voiceAgentId,
   );
 
   Future<WidgetSiteRotateSecretResult> rotateWidgetSiteSecret(String siteId) =>

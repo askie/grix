@@ -231,7 +231,7 @@ func WidgetVisitorInit(in WidgetVisitorInitInput) (*WidgetVisitorInitResp, error
 		store.DB.Where("session_id = ? AND user_id = ?", widgetSession.SessionID, site.OwnerUserID).
 			Delete(&model.SessionHistoryReset{})
 
-		ensureAutoDelegateForSessionMember(widgetSession.SessionID, widgetSession.VisitorID, site.OwnerUserID)
+		ensureWidgetSiteAutoDelegate(site, widgetSession.SessionID, widgetSession.VisitorID)
 	} else {
 		visitorID := snowflake.GenID()
 		sessionID := newSessionID()
@@ -303,8 +303,8 @@ func WidgetVisitorInit(in WidgetVisitorInitInput) (*WidgetVisitorInitResp, error
 		notifySyncV2Dirty(site.OwnerUserID)
 
 		// 与普通会话创建保持一致：为 owner 登记文字自动托管。
-		// 发起方=访客，被托管方=owner，使 owner 配置的文字托管 agent 接管访客消息。
-		ensureAutoDelegateForSessionMember(sessionID, visitorID, site.OwnerUserID)
+		// 发起方=访客，被托管方=owner，由站点指定的文字 agent（未指定则账号级默认）接管访客消息。
+		ensureWidgetSiteAutoDelegate(site, sessionID, visitorID)
 	}
 
 	token, expiresIn, err := jwtpkg.GenerateWidgetAccessToken(
@@ -358,20 +358,10 @@ func WidgetVisitorInit(in WidgetVisitorInitInput) (*WidgetVisitorInitResp, error
 }
 
 // widgetVoiceServiceAvailable 判断该 widget 会话是否可发起语音客服：
-// owner 已配会话级/用户级语音托管，且该 agent 为 type=4、可用、开放访客通话。
+// 会话级/站点级/用户级任一配置了语音托管，且该 agent 为 type=4、可用、开放访客通话。
 func widgetVoiceServiceAvailable(ownerID int64, sessionID string) bool {
-	agentID := int64(0)
-	if store.RDB != nil {
-		if v, err := store.RDB.HGet(context.Background(), fmt.Sprintf("im:voice_delegate:%s:%d", sessionID, ownerID), "agent_id").Int64(); err == nil && v > 0 {
-			agentID = v
-		}
-	}
-	if agentID == 0 {
-		if id, ok := LoadUserVoiceAutoDelegateAgentID(ownerID); ok {
-			agentID = id
-		}
-	}
-	if agentID == 0 || store.DB == nil {
+	agentID, ok := ResolveSessionVoiceAgentID(ownerID, sessionID)
+	if !ok || store.DB == nil {
 		return false
 	}
 	var ag model.Agent

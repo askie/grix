@@ -111,6 +111,14 @@ func ensureAutoDelegateForSessionMember(sessionID string, initiatorID, targetUse
 		return
 	}
 
+	startAutoDelegateIfAbsent(sessionID, targetUserID, agentID)
+}
+
+// startAutoDelegateIfAbsent 为已通过校验的 agent 登记会话文字托管；已有托管（含手动指定）不覆盖。
+func startAutoDelegateIfAbsent(sessionID string, targetUserID, agentID int64) {
+	if store.RDB == nil {
+		return
+	}
 	ctx := context.Background()
 	delegateKey := fmt.Sprintf("im:delegate:%s:%d", sessionID, targetUserID)
 	exists, err := store.RDB.Exists(ctx, delegateKey).Result()

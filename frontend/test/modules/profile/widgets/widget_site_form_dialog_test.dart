@@ -3,8 +3,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 
 import 'package:grix/app/translations/app_translations.dart';
+import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/data/providers/session_service.dart';
 import 'package:grix/modules/profile/widgets/widget_site_form_dialog.dart';
+
+class _FakeAgentService extends AgentService {
+  @override
+  // ignore: must_call_super
+  void onInit() {}
+
+  @override
+  Future<void> loadAgents({String? categoryId}) async {
+    agents.value = [
+      AgentModel.fromJson({
+        'id': '11',
+        'agent_name': 'Text Bot',
+        'provider_type': 3,
+        'status': 1,
+      }),
+      AgentModel.fromJson({
+        'id': '12',
+        'agent_name': 'Voice Bot',
+        'provider_type': 4,
+        'status': 1,
+      }),
+    ];
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -173,5 +198,98 @@ void main() {
     expect(result!.siteName, 'App Only Site');
     expect(result.allowedOrigins, isEmpty);
     expect(result.allowedApps, ['com.example.ios', 'com.example.android']);
+  });
+
+  WidgetSiteModel siteWithAgents({bool textUnavailable = false}) =>
+      WidgetSiteModel.fromJson({
+        'id': '1',
+        'site_key': 'sk',
+        'site_name': 'Site',
+        'allowed_origins': ['https://example.com'],
+        'status': 1,
+        'text_agent_id': textUnavailable ? '99' : '11',
+        'voice_agent_id': '12',
+        'text_agent_unavailable': textUnavailable,
+      });
+
+  Future<void> pick(WidgetTester tester, String field, String option) async {
+    await tester.ensureVisible(find.byKey(ValueKey(field)));
+    await tester.tap(find.byKey(ValueKey(field)));
+    await tester.pumpAndSettle();
+    // 文字/语音列表互不混入
+    expect(
+      find.text(option == 'Text Bot' ? 'Voice Bot' : 'Text Bot'),
+      findsNothing,
+    );
+    await tester.tap(find.text(option).last);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('接待 agent 默认跟随账号', (tester) async {
+    Get.put<AgentService>(_FakeAgentService());
+    final result = await pumpDialogAndRun(
+      tester,
+      interact: (tester) async {
+        expect(find.text('跟随账号默认'), findsNWidgets(2));
+        await fillRequiredAndConfirm(tester);
+      },
+    );
+    expect(result!.textAgentId, '');
+    expect(result.voiceAgentId, '');
+  });
+
+  testWidgets('选择文字 agent 后提交对应 id', (tester) async {
+    Get.put<AgentService>(_FakeAgentService());
+    final result = await pumpDialogAndRun(
+      tester,
+      interact: (tester) async {
+        await pick(tester, 'widget_site_text_agent', 'Text Bot');
+        await fillRequiredAndConfirm(tester);
+      },
+    );
+    expect(result!.textAgentId, '11');
+    expect(result.voiceAgentId, '');
+  });
+
+  testWidgets('选择语音 agent 后提交对应 id', (tester) async {
+    Get.put<AgentService>(_FakeAgentService());
+    final result = await pumpDialogAndRun(
+      tester,
+      interact: (tester) async {
+        await pick(tester, 'widget_site_voice_agent', 'Voice Bot');
+        await fillRequiredAndConfirm(tester);
+      },
+    );
+    expect(result!.voiceAgentId, '12');
+  });
+
+  testWidgets('编辑态回显已选 agent 且原样提交', (tester) async {
+    Get.put<AgentService>(_FakeAgentService());
+    final result = await pumpDialogAndRun(
+      tester,
+      initial: siteWithAgents(),
+      interact: (tester) async {
+        expect(find.text('Text Bot'), findsOneWidget);
+        expect(find.text('Voice Bot'), findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      },
+    );
+    expect(result!.textAgentId, '11');
+    expect(result.voiceAgentId, '12');
+  });
+
+  testWidgets('已失效的 agent 标出提示，且不会被静默清掉', (tester) async {
+    Get.put<AgentService>(_FakeAgentService());
+    final result = await pumpDialogAndRun(
+      tester,
+      initial: siteWithAgents(textUnavailable: true),
+      interact: (tester) async {
+        expect(find.text('所选 Agent 已失效，请重新选择'), findsOneWidget);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      },
+    );
+    expect(result!.textAgentId, '99');
   });
 }

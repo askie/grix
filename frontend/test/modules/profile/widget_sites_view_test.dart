@@ -41,6 +41,8 @@ class _FakeSessionService extends SessionService {
     List<String> allowedApps = const <String>[],
     required int status,
     WidgetDisplayConfig? displayConfig,
+    String? textAgentId,
+    String? voiceAgentId,
   }) async {
     updateCalls++;
     lastUpdatedApps = allowedApps;
@@ -139,6 +141,13 @@ void main() {
         'settings_widget_sites_copy_site_key_success',
         'settings_widget_sites_apps_missing',
         'settings_widget_sites_apps_configure',
+        'settings_widget_sites_agents',
+        'settings_widget_sites_text_agent',
+        'settings_widget_sites_voice_agent',
+        'settings_widget_sites_agent_follow_default',
+        'settings_widget_sites_text_agent_hint',
+        'settings_widget_sites_voice_agent_hint',
+        'settings_widget_sites_agent_unavailable',
       ];
       for (final key in appIntegrationKeys) {
         expect(
