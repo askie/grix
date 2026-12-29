@@ -272,6 +272,8 @@ type AuthAckPayload struct {
 	ActiveSync     string            `json:"active_sync,omitempty"`
 	// AIReception 仅对网站访客下发：文字当前由 agent 接待为 true，人工接待为 false。
 	AIReception *bool `json:"ai_reception,omitempty"`
+	// OwnerAvatarURL 仅对网站访客下发：人工接待时展示的站点主人头像。
+	OwnerAvatarURL string `json:"owner_avatar_url,omitempty"`
 }
 
 type SyncResumePayload struct {

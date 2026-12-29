@@ -832,7 +832,7 @@
   "settings_widget_sites_agent_follow_default": "Use account default",
   "settings_widget_sites_voice_off": "None (voice off)",
   "settings_widget_sites_text_off": "None (you reply yourself)",
-  "settings_widget_sites_text_agent_hint": "Changes apply to new visitor chats only",
+  "settings_widget_sites_text_agent_hint": "A different agent applies to new chats only. Choosing None also hands existing chats to you, except where you turned an agent on yourself",
   "settings_widget_sites_voice_agent_hint": "The voice agent must have \"Allow visitor/customer calls\" turned on",
   "settings_widget_sites_agent_unavailable": "The selected agent is no longer available. Choose another one",
   "settings_widget_sites_cancel": "Cancel",

@@ -15,8 +15,12 @@ delegate agents, so an owner could not run different agents on different sites.
 - Precedence is session choice, then site agent, then account default. The
   voice-button check and the call handler share `ResolveSessionVoiceAgentID`.
 - The text agent is bound to the session at visitor init and an existing binding
-  is never replaced. A site change affects new sessions, or sessions with no
-  active binding. Voice is resolved per call and changes immediately.
+  is never replaced by another agent. Choosing another agent affects new
+  sessions, or sessions with no active binding. Setting no text agent also ends
+  the automatic bindings of existing sessions, on save and at visitor init. A
+  binding the owner started or changed by hand is kept: `delegation_logs`
+  separates `auto_start` from `start` and `update`. The site's own stop is
+  logged as `auto_stop`, so choosing an agent later resumes service. Voice is resolved per call and changes immediately.
 - A configured agent that is deleted, disabled, or no longer shared does not
   fall back to the account default. The site API flags it as unavailable.
 - Site updates that omit the fields keep them; `null` or an empty string clears
@@ -27,15 +31,16 @@ delegate agents, so an owner could not run different agents on different sites.
   markers, because a delegated reply carries the owner as sender. The current
   state comes with the visitor `auth_ack` and `widget_reception_changed`, so a
   switch by the owner is visible at once and after a reconnect. The AI notice is
-  shown only when AI serves the session or AI content is present.
+  shown only while AI serves the session; older AI replies keep their label.
+  While a human serves, the page shows the owner's avatar.
 - When the owner's last delegation action in a session is a stop, visitor init
   does not bind an agent again. Otherwise a page reload or token refresh would
   silently undo the owner's takeover.
 
 ## Alternatives
 
-Rebinding existing text sessions was rejected because the stored binding does
-not record whether it was automatic or chosen by the owner. Falling back to the
+Rebinding existing sessions when the site changes from one agent to another was
+rejected because it would switch agents in the middle of a conversation. Falling back to the
 account default was rejected because visitors could silently reach an unrelated
 agent. Storing the ids in `display_config` was rejected because that object is
 replaced as a whole by older clients.

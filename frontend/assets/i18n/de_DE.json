@@ -870,7 +870,7 @@
   "settings_widget_sites_agent_follow_default": "Kontostandard verwenden",
   "settings_widget_sites_voice_off": "Keiner (Sprache aus)",
   "settings_widget_sites_text_off": "Keiner (Sie antworten selbst)",
-  "settings_widget_sites_text_agent_hint": "Änderungen gelten nur für neue Besucherchats",
+  "settings_widget_sites_text_agent_hint": "Ein anderer Agent gilt nur für neue Chats. „Keiner“ übergibt auch bestehende Chats an Sie, außer Sie haben dort selbst einen Agent aktiviert",
   "settings_widget_sites_voice_agent_hint": "Beim Sprach-Agenten muss „Besucher-/Kundenanrufe erlauben“ aktiviert sein",
   "settings_widget_sites_agent_unavailable": "Der gewählte Agent ist nicht mehr verfügbar. Bitte einen anderen wählen",
   "settings_widget_sites_cancel": "Abbrechen",

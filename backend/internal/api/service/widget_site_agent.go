@@ -2,13 +2,17 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/askie/grix/backend/internal/agentreceive"
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/ws/protocol"
+	"github.com/redis/go-redis/v9"
 )
 
 // ErrWidgetSiteAgentInvalid 表示站点指定的 agent 不存在、不可用、无权使用或类型不符。
@@ -72,7 +76,7 @@ func validateWidgetSiteTextAgent(userID, agentID int64) error {
 }
 
 // ensureWidgetSiteAutoDelegate 为访客会话登记文字托管：站点指定优先，未指定跟随账号默认。
-// 站点明确不设置时不登记，由 owner 人工接待；指定的 agent 失效时不回退账号默认，避免访客被不相干的 agent 接待。
+// 站点明确不设置时不登记，并撤下此前自动登记的 agent，由 owner 人工接待；指定的 agent 失效时不回退账号默认，避免访客被不相干的 agent 接待。
 // owner 在该会话手动停止过托管（切换为人工）时也不登记，否则访客刷新页面或续期令牌就会切回 agent。
 func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visitorID int64) {
 	if ownerStoppedDelegate(sessionID, site.OwnerUserID) {
@@ -83,6 +87,7 @@ func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visi
 		return
 	}
 	if *site.TextAgentID == widgetSiteAgentOff {
+		stopWidgetAutoDelegates(site.OwnerUserID, []model.WidgetSession{{SessionID: sessionID, VisitorID: visitorID}})
 		return
 	}
 	if err := validateWidgetSiteTextAgent(site.OwnerUserID, *site.TextAgentID); err != nil {
@@ -93,8 +98,94 @@ func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visi
 	startAutoDelegateIfAbsent(sessionID, site.OwnerUserID, *site.TextAgentID)
 }
 
+// handOverWidgetSiteToOwner 站点改为不设置文字 agent 后，把已有访客会话一并交还 owner 人工接待。
+func handOverWidgetSiteToOwner(site *model.WidgetSite) {
+	var sessions []model.WidgetSession
+	if err := store.DB.Select("session_id", "visitor_id").
+		Where("site_id = ? AND status = ?", site.ID, model.WidgetSessionStatusActive).
+		Find(&sessions).Error; err != nil {
+		logger.L.Warnf("load widget sessions for owner handover failed site=%d: %v", site.ID, err)
+		return
+	}
+	stopWidgetAutoDelegates(site.OwnerUserID, sessions)
+}
+
+// stopWidgetAutoDelegates 停止访客会话里自动登记的文字托管，并通知 owner 与访客。
+// owner 手动开启或改选过的托管是会话级选择，优先于站点设置，不停止。
+func stopWidgetAutoDelegates(ownerID int64, sessions []model.WidgetSession) {
+	if store.RDB == nil {
+		return
+	}
+	ctx := context.Background()
+	const batchSize = 500
+	for start := 0; start < len(sessions); start += batchSize {
+		batch := sessions[start:min(start+batchSize, len(sessions))]
+		pipe := store.RDB.Pipeline()
+		bound := make([]*redis.StringCmd, len(batch))
+		for i, session := range batch {
+			bound[i] = pipe.HGet(ctx, fmt.Sprintf("im:delegate:%s:%d", session.SessionID, ownerID), "agent_id")
+		}
+		if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+			logger.L.Warnf("load widget delegates failed owner=%d: %v", ownerID, err)
+			return
+		}
+		for i, session := range batch {
+			agentID, err := bound[i].Int64()
+			if err != nil || agentID <= 0 || lastDelegateAction(session.SessionID, ownerID) != "auto_start" {
+				continue
+			}
+			stopWidgetAutoDelegate(ctx, ownerID, session, agentID)
+		}
+	}
+}
+
+func stopWidgetAutoDelegate(ctx context.Context, ownerID int64, session model.WidgetSession, agentID int64) {
+	// 先取消进行中的回复，与 owner 手动停止一致
+	publishDelegateStopSignal(session.SessionID, ownerID)
+	if err := store.RDB.Del(ctx,
+		fmt.Sprintf("im:delegate:%s:%d", session.SessionID, ownerID),
+		fmt.Sprintf("im:delegate:streak:%s:%d", session.SessionID, ownerID),
+	).Err(); err != nil {
+		logger.L.Warnf("stop widget auto delegate failed session=%s owner=%d: %v", session.SessionID, ownerID, err)
+		return
+	}
+	_ = agentreceive.ClearBuffer(ctx, session.SessionID, 1, ownerID)
+	// 记为 auto_stop 而非 stop：站点以后重新选 agent 时仍可自动接待
+	if err := store.DB.Create(&model.DelegationLog{
+		SessionID: session.SessionID, UserID: ownerID, AgentID: agentID, Action: "auto_stop",
+	}).Error; err != nil {
+		logger.L.Warnf("create auto delegate stop log failed session=%s owner=%d: %v", session.SessionID, ownerID, err)
+	}
+	pushRealtimeEvent(ownerID, protocol.CmdDelegateAck, protocol.DelegateAckPayload{
+		SessionID: session.SessionID, AgentID: agentID, Active: false,
+	})
+	pushRealtimeEvent(session.VisitorID, protocol.CmdWidgetReceptionChanged, protocol.WidgetReceptionChangedPayload{
+		SessionID: session.SessionID, AIReception: false,
+	})
+}
+
+func publishDelegateStopSignal(sessionID string, ownerID int64) {
+	if store.JS == nil {
+		return
+	}
+	data, _ := json.Marshal(map[string]any{
+		"cmd":        "delegate_stop",
+		"session_id": sessionID,
+		"owner_id":   ownerID,
+		"user_id":    ownerID,
+	})
+	if _, err := store.JS.Publish(fmt.Sprintf("ai.request.%s", sessionID), data); err != nil {
+		logger.L.Warnf("publish delegate stop signal failed session=%s owner=%d: %v", sessionID, ownerID, err)
+	}
+}
+
 // ownerStoppedDelegate 判断 owner 对该会话的最近一次托管操作是否为停止。
 func ownerStoppedDelegate(sessionID string, ownerID int64) bool {
+	return lastDelegateAction(sessionID, ownerID) == "stop"
+}
+
+// lastDelegateAction 返回该会话最近一次文字托管操作：手动为 start/update/stop，自动为 auto_start/auto_stop。
+func lastDelegateAction(sessionID string, ownerID int64) string {
 	var logs []model.DelegationLog
 	if err := store.DB.Select("action").
 		Where("session_id = ? AND user_id = ?", sessionID, ownerID).
@@ -102,9 +193,12 @@ func ownerStoppedDelegate(sessionID string, ownerID int64) bool {
 		Limit(1).
 		Find(&logs).Error; err != nil {
 		logger.L.Warnf("load last delegation action failed session=%s user=%d: %v", sessionID, ownerID, err)
-		return false
+		return ""
 	}
-	return len(logs) > 0 && logs[0].Action == "stop"
+	if len(logs) == 0 {
+		return ""
+	}
+	return logs[0].Action
 }
 
 // WidgetTextAgentActive 判断访客会话的文字当前是否由 agent 接待；false 为人工接待。

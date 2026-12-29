@@ -870,7 +870,7 @@
   "settings_widget_sites_agent_follow_default": "استخدام الإعداد الافتراضي للحساب",
   "settings_widget_sites_voice_off": "بدون (إيقاف الصوت)",
   "settings_widget_sites_text_off": "بدون (ترد بنفسك)",
-  "settings_widget_sites_text_agent_hint": "تسري التغييرات على محادثات الزوار الجديدة فقط",
+  "settings_widget_sites_text_agent_hint": "يسري تغيير الوكيل على المحادثات الجديدة فقط. اختيار عدم التعيين ينقل إليك المحادثات الحالية أيضًا، باستثناء ما فعّلت فيه وكيلاً بنفسك",
   "settings_widget_sites_voice_agent_hint": "يجب تفعيل «السماح بمكالمات الزوار» لوكيل الصوت",
   "settings_widget_sites_agent_unavailable": "الوكيل المحدد لم يعد متاحًا. اختر وكيلًا آخر",
   "settings_widget_sites_cancel": "إلغاء",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,5 +303,75 @@ func TestWidgetSiteAgents_OwnerTakeoverSurvivesVisitorReload(t *testing.T) {
 	initAgentVisitor(t, site, visitor.VisitorKey)
 	if got := boundTextAgent(visitor.SessionID); got != 11 {
 		t.Fatalf("text agent = %d, want 11 after owner restarts", got)
+	}
+}
+
+// 站点改为不设置后，已有会话里自动挂上的 agent 一并撤下；owner 手动开启的保留。
+func TestWidgetSiteAgents_TextOffHandsOverExistingSessions(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	site := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	other := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	auto := initAgentVisitor(t, site, "vk_auto")
+	manual := initAgentVisitor(t, site, "vk_manual")
+	elsewhere := initAgentVisitor(t, other, "vk_other")
+	store.DB.Create(&model.DelegationLog{SessionID: manual.SessionID, UserID: siteAgentOwner, AgentID: 11, Action: "update"})
+
+	ctx := context.Background()
+	store.RDB.HSet(ctx, fmt.Sprintf("im:ws:route:%d", auto.VisitorID), "widget_vk", "node-v")
+	store.RDB.HSet(ctx, fmt.Sprintf("im:ws:route:%d", siteAgentOwner), "phone", "node-o")
+	sub := store.RDB.Subscribe(ctx, "chan:node-v", "chan:node-o")
+	defer sub.Close()
+	for i := 0; i < 2; i++ {
+		if _, err := sub.Receive(ctx); err != nil {
+			t.Fatalf("subscribe: %v", err)
+		}
+	}
+
+	if _, err := updateAgentSite(site, optionalAgent(0), OptionalStringUpdate{}); err != nil {
+		t.Fatalf("turn off: %v", err)
+	}
+	for _, tc := range []struct {
+		name, session string
+		want          int64
+	}{{"auto", auto.SessionID, 0}, {"manual", manual.SessionID, 11}, {"other site", elsewhere.SessionID, 11}} {
+		if got := boundTextAgent(tc.session); got != tc.want {
+			t.Fatalf("%s: text agent = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	got := map[string]string{}
+	for i := 0; i < 2; i++ {
+		select {
+		case msg := <-sub.Channel():
+			got[msg.Channel] = msg.Payload
+		case <-time.After(3 * time.Second):
+			t.Fatalf("missing realtime notice, got %v", got)
+		}
+	}
+	if !strings.Contains(got["chan:node-v"], `"widget_reception_changed"`) || !strings.Contains(got["chan:node-v"], `"ai_reception":false`) {
+		t.Fatalf("visitor notice = %s", got["chan:node-v"])
+	}
+	if !strings.Contains(got["chan:node-o"], `"delegate_ack"`) || !strings.Contains(got["chan:node-o"], `"active":false`) {
+		t.Fatalf("owner notice = %s", got["chan:node-o"])
+	}
+
+	// 重新选 agent 后，访客再次进入即恢复自动接待
+	if _, err := updateAgentSite(site, optionalAgent(11), OptionalStringUpdate{}); err != nil {
+		t.Fatalf("turn on: %v", err)
+	}
+	initAgentVisitor(t, site, "vk_auto")
+	if got := boundTextAgent(auto.SessionID); got != 11 {
+		t.Fatalf("text agent = %d, want 11 again", got)
+	}
+}
+
+// 升级前已保存为不设置的站点，老会话在访客下次进入时撤下 agent，不需要重新保存。
+func TestWidgetSiteAgents_TextOffAppliesAtVisitorInit(t *testing.T) {
+	setupWidgetSiteAgentTest(t)
+	site := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	visitor := initAgentVisitor(t, site, "vk_a")
+	store.DB.Model(&model.WidgetSite{}).Where("id = ?", site.ID).Update("text_agent_id", 0)
+	initAgentVisitor(t, site, "vk_a")
+	if got := boundTextAgent(visitor.SessionID); got != 0 {
+		t.Fatalf("text agent = %d, want none", got)
 	}
 }
