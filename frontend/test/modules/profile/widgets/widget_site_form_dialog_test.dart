@@ -5,7 +5,6 @@ import 'package:get/get.dart';
 import 'package:grix/app/translations/app_translations.dart';
 import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/data/providers/session_service.dart';
-import 'package:grix/data/providers/user_settings_service.dart';
 import 'package:grix/modules/profile/widgets/widget_site_form_dialog.dart';
 
 class _FakeAgentService extends AgentService {
@@ -30,15 +29,6 @@ class _FakeAgentService extends AgentService {
       }),
     ];
   }
-}
-
-class _FakeUserSettingsService extends UserSettingsService {
-  @override
-  // ignore: must_call_super
-  void onInit() {}
-
-  @override
-  Future<void> ensureSyncedWithCurrentUser({bool force = false}) async {}
 }
 
 void main() {
@@ -310,43 +300,27 @@ void main() {
     expect(result!.textAgentId, '99');
   });
 
-  testWidgets('语音可选不设置，文字没有该选项', (tester) async {
+  testWidgets('文字和语音都可选不设置', (tester) async {
     Get.put<AgentService>(_FakeAgentService());
     final result = await pumpDialogAndRun(
       tester,
       interact: (tester) async {
-        const off = '不设置（关闭语音客服）';
-        await tester.ensureVisible(
-          find.byKey(const ValueKey('widget_site_text_agent')),
+        await pick(
+          tester,
+          'widget_site_text_agent',
+          '不设置（由人工接待）',
+          exclusive: false,
         );
-        await tester.tap(find.byKey(const ValueKey('widget_site_text_agent')));
-        await tester.pumpAndSettle();
-        expect(find.text('Text Bot'), findsWidgets);
-        expect(find.text(off), findsNothing);
-        await tester.tap(find.text('Text Bot').last);
-        await tester.pumpAndSettle();
-        await pick(tester, 'widget_site_voice_agent', off, exclusive: false);
+        await pick(
+          tester,
+          'widget_site_voice_agent',
+          '不设置（关闭语音客服）',
+          exclusive: false,
+        );
         await fillRequiredAndConfirm(tester);
       },
     );
-    expect(result!.textAgentId, '11');
-    expect(result.voiceAgentId, WidgetSiteModel.voiceOff);
-  });
-
-  testWidgets('账号没有默认文字 agent 时必须为站点选择', (tester) async {
-    Get.put<AgentService>(_FakeAgentService());
-    Get.put<UserSettingsService>(_FakeUserSettingsService());
-    final result = await pumpDialogAndRun(
-      tester,
-      interact: (tester) async {
-        await fillRequiredAndConfirm(tester);
-        expect(find.byType(WidgetSiteFormDialog), findsOneWidget);
-        await tester.pump(const Duration(seconds: 4));
-        await pick(tester, 'widget_site_text_agent', 'Text Bot');
-        await tester.tap(find.text('OK'));
-        await tester.pumpAndSettle();
-      },
-    );
-    expect(result!.textAgentId, '11');
+    expect(result!.textAgentId, WidgetSiteModel.agentOff);
+    expect(result.voiceAgentId, WidgetSiteModel.agentOff);
   });
 }

@@ -14,45 +14,11 @@ import (
 // ErrWidgetSiteAgentInvalid 表示站点指定的 agent 不存在、不可用、无权使用或类型不符。
 var ErrWidgetSiteAgentInvalid = errors.New("widget site agent invalid")
 
-// ErrWidgetSiteTextAgentRequired 表示站点既没指定文字 agent，账号也没有可用的默认文字 agent。
-var ErrWidgetSiteTextAgentRequired = errors.New("widget site text agent required")
+// widgetSiteAgentOff 是 text_agent_id / voice_agent_id 的保留值：站点明确不设置该 agent，
+// 也不继承账号默认。文字不设置时由 owner 人工接待，语音不设置时关闭语音客服。
+const widgetSiteAgentOff int64 = 0
 
-// widgetSiteVoiceOff 是 voice_agent_id 的保留值：站点明确不设置语音客服，也不继承账号默认。
-const widgetSiteVoiceOff int64 = 0
-
-// resolveWidgetSiteTextAgent 计算站点文字 agent 的新值。文字接待不允许落空：
-// 选择跟随账号默认时，账号必须已有可用的默认文字 agent。
-func resolveWidgetSiteTextAgent(ownerID int64, current *int64, update OptionalStringUpdate) (*int64, error) {
-	next, err := resolveWidgetSiteAgentUpdate(ownerID, current, update, validateWidgetSiteTextAgent)
-	if err != nil || !update.Set || next != nil {
-		return next, err
-	}
-	defaultID, ok, err := loadUserAutoDelegateAgentID(ownerID)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, ErrWidgetSiteTextAgentRequired
-	}
-	if err := validateAutoDelegateAgent(ownerID, defaultID); err != nil {
-		if isAgentSelectionError(err) {
-			return nil, ErrWidgetSiteTextAgentRequired
-		}
-		return nil, err
-	}
-	return nil, nil
-}
-
-// resolveWidgetSiteVoiceAgent 计算站点语音 agent 的新值："0" 不设置，空串跟随账号默认。
-func resolveWidgetSiteVoiceAgent(ownerID int64, current *int64, update OptionalStringUpdate) (*int64, error) {
-	if update.Set && update.Value != nil && strings.TrimSpace(*update.Value) == "0" {
-		off := widgetSiteVoiceOff
-		return &off, nil
-	}
-	return resolveWidgetSiteAgentUpdate(ownerID, current, update, validateVoiceAutoDelegateAgent)
-}
-
-// resolveWidgetSiteAgentUpdate 计算站点 agent 字段的新值：未携带保留原值，null/空串清空。
+// resolveWidgetSiteAgentUpdate 计算站点 agent 字段的新值：未携带保留原值，null/空串跟随账号默认，"0" 不设置。
 // 值未变化时不重新校验，避免已失效的 agent 挡住站点其他字段的编辑。
 func resolveWidgetSiteAgentUpdate(
 	ownerID int64,
@@ -62,6 +28,10 @@ func resolveWidgetSiteAgentUpdate(
 ) (*int64, error) {
 	if !update.Set {
 		return current, nil
+	}
+	if update.Value != nil && strings.TrimSpace(*update.Value) == "0" {
+		off := widgetSiteAgentOff
+		return &off, nil
 	}
 	next, err := parseAutoDelegateAgentID(update.Value)
 	if err != nil {
@@ -102,10 +72,13 @@ func validateWidgetSiteTextAgent(userID, agentID int64) error {
 }
 
 // ensureWidgetSiteAutoDelegate 为访客会话登记文字托管：站点指定优先，未指定跟随账号默认。
-// 站点指定的 agent 失效时不回退账号默认，避免访客被不相干的 agent 接待。
+// 站点明确不设置时不登记，由 owner 人工接待；指定的 agent 失效时不回退账号默认，避免访客被不相干的 agent 接待。
 func ensureWidgetSiteAutoDelegate(site *model.WidgetSite, sessionID string, visitorID int64) {
 	if site.TextAgentID == nil {
 		ensureAutoDelegateForSessionMember(sessionID, visitorID, site.OwnerUserID)
+		return
+	}
+	if *site.TextAgentID == widgetSiteAgentOff {
 		return
 	}
 	if err := validateWidgetSiteTextAgent(site.OwnerUserID, *site.TextAgentID); err != nil {
@@ -144,7 +117,7 @@ func ResolveSessionVoiceAgentID(userID int64, sessionID string) (int64, bool) {
 		}
 		if len(sites) > 0 && sites[0].VoiceAgentID != nil {
 			agentID := *sites[0].VoiceAgentID
-			if agentID == widgetSiteVoiceOff {
+			if agentID == widgetSiteAgentOff {
 				return 0, false
 			}
 			if err := validateVoiceAutoDelegateAgent(userID, agentID); err != nil {

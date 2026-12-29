@@ -138,11 +138,11 @@ func WidgetSiteCreate(in WidgetSiteCreateInput) (*WidgetSiteCreateResp, error) {
 		return nil, err
 	}
 
-	textAgentID, err := resolveWidgetSiteTextAgent(in.OwnerUserID, nil, in.TextAgentID)
+	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.TextAgentID, validateWidgetSiteTextAgent)
 	if err != nil {
 		return nil, err
 	}
-	voiceAgentID, err := resolveWidgetSiteVoiceAgent(in.OwnerUserID, nil, in.VoiceAgentID)
+	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, nil, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -217,11 +217,11 @@ func WidgetSiteUpdate(in WidgetSiteUpdateInput) (*WidgetSiteDTO, error) {
 		return nil, err
 	}
 
-	textAgentID, err := resolveWidgetSiteTextAgent(in.OwnerUserID, site.TextAgentID, in.TextAgentID)
+	textAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.TextAgentID, in.TextAgentID, validateWidgetSiteTextAgent)
 	if err != nil {
 		return nil, err
 	}
-	voiceAgentID, err := resolveWidgetSiteVoiceAgent(in.OwnerUserID, site.VoiceAgentID, in.VoiceAgentID)
+	voiceAgentID, err := resolveWidgetSiteAgentUpdate(in.OwnerUserID, site.VoiceAgentID, in.VoiceAgentID, validateVoiceAutoDelegateAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -484,9 +484,9 @@ func buildWidgetSiteDTO(site model.WidgetSite, origins, apps []string, dcfg Widg
 		DisplayConfig:  dcfg,
 		TextAgentID:    site.TextAgentID,
 		VoiceAgentID:   site.VoiceAgentID,
-		TextAgentUnavailable: site.TextAgentID != nil &&
+		TextAgentUnavailable: site.TextAgentID != nil && *site.TextAgentID != widgetSiteAgentOff &&
 			validateWidgetSiteTextAgent(site.OwnerUserID, *site.TextAgentID) != nil,
-		VoiceAgentUnavailable: site.VoiceAgentID != nil && *site.VoiceAgentID != widgetSiteVoiceOff &&
+		VoiceAgentUnavailable: site.VoiceAgentID != nil && *site.VoiceAgentID != widgetSiteAgentOff &&
 			validateVoiceAutoDelegateAgent(site.OwnerUserID, *site.VoiceAgentID) != nil,
 		Status:    site.Status,
 		CreatedAt: site.CreatedAt.Unix(),

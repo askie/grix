@@ -236,30 +236,40 @@ func TestWidgetSiteAgents_VoiceOffDoesNotInheritAccountDefault(t *testing.T) {
 	}
 }
 
-func TestWidgetSiteAgents_TextAgentRequired(t *testing.T) {
+func TestWidgetSiteAgents_TextOffDoesNotInheritAccountDefault(t *testing.T) {
 	setupWidgetSiteAgentTest(t)
-	site := createAgentSite(t, optionalAgent(11), OptionalStringUpdate{})
+	site := createAgentSite(t, optionalAgent(0), OptionalStringUpdate{})
+	if site.TextAgentID == nil || *site.TextAgentID != 0 || site.TextAgentUnavailable {
+		t.Fatalf("text off must be explicit and not flagged: %+v", site)
+	}
+	first := initAgentVisitor(t, site, "vk_a")
+	if got := boundTextAgent(first.SessionID); got != 0 {
+		t.Fatalf("text agent = %d, want none", got)
+	}
+	if got, ok := ResolveSessionVoiceAgentID(siteAgentOwner, first.SessionID); !ok || got != 2 {
+		t.Fatalf("voice = %d,%v want account default", got, ok)
+	}
+
+	// 未携带保留不设置
+	dto, err := updateAgentSite(site, OptionalStringUpdate{}, OptionalStringUpdate{})
+	if err != nil || dto.TextAgentID == nil || *dto.TextAgentID != 0 {
+		t.Fatalf("omitted text must stay off: %+v err=%v", dto, err)
+	}
+	// 空串恢复跟随默认，对新访客生效
 	blank := ""
 	follow := OptionalStringUpdate{Set: true, Value: &blank}
-
-	if _, err := updateAgentSite(site, optionalAgent(0), OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteAgentInvalid) {
-		t.Fatalf("text has no off option, err = %v", err)
+	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); err != nil {
+		t.Fatalf("follow default: %v", err)
 	}
-	// 账号默认 agent 失效或未设置时，不能跟随默认
-	store.DB.Model(&model.Agent{}).Where("id = 1").Update("status", 3)
-	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
-		t.Fatalf("stale default: err = %v", err)
+	if got := boundTextAgent(initAgentVisitor(t, site, "vk_b").SessionID); got != 1 {
+		t.Fatalf("text agent = %d, want account default", got)
 	}
+	// 账号没有默认文字 agent 时仍可保存，由人工接待
 	store.DB.Model(&model.UserSetting{}).Where("user_id = ?", siteAgentOwner).Update("auto_delegate_agent_id", nil)
-	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
-		t.Fatalf("missing default: err = %v", err)
+	if _, err := updateAgentSite(site, follow, OptionalStringUpdate{}); err != nil {
+		t.Fatalf("missing default must not block saving: %v", err)
 	}
-	if _, err := WidgetSiteCreate(WidgetSiteCreateInput{
-		OwnerUserID: siteAgentOwner, SiteName: "S", AllowedOrigins: []string{"https://s.example.com"}, TextAgentID: follow,
-	}); !errors.Is(err, ErrWidgetSiteTextAgentRequired) {
-		t.Fatalf("create: err = %v", err)
-	}
-	if _, err := updateAgentSite(site, optionalAgent(11), OptionalStringUpdate{}); err != nil {
-		t.Fatalf("explicit agent must work: %v", err)
+	if got := boundTextAgent(initAgentVisitor(t, site, "vk_c").SessionID); got != 0 {
+		t.Fatalf("text agent = %d, want none", got)
 	}
 }

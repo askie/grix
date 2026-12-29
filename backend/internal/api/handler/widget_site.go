@@ -146,8 +146,6 @@ func handleWidgetSiteError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrWidgetSiteInvalidInput):
 		response.Fail(c, http.StatusBadRequest, 10003, "参数错误")
-	case errors.Is(err, service.ErrWidgetSiteTextAgentRequired):
-		response.Fail(c, http.StatusBadRequest, 10003, "请为站点选择文字 agent，或先设置账号默认文字 agent")
 	case errors.Is(err, service.ErrWidgetSiteAgentInvalid):
 		response.Fail(c, http.StatusBadRequest, 10003, "所选 agent 不可用或类型不符")
 	case errors.Is(err, service.ErrWidgetSiteNotOwned):

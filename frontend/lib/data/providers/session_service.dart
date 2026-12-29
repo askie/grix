@@ -326,8 +326,8 @@ class WidgetSiteModel {
   final List<String> allowedApps;
   final WidgetDisplayConfig displayConfig;
 
-  /// [voiceAgentId] 的保留值：明确不设置语音客服，也不继承账号默认。
-  static const String voiceOff = '0';
+  /// [textAgentId] / [voiceAgentId] 的保留值：明确不设置，也不继承账号默认。
+  static const String agentOff = '0';
 
   /// 站点指定的接待 agent；空串表示跟随账号默认。
   final String textAgentId;
