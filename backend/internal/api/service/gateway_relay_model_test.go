@@ -162,6 +162,8 @@ func TestGatewayManualCLIRelay(t *testing.T) {
 	eligible := map[string]bool{"kilo": true,
 		"mimo":       true,
 		"goose":      true,
+		"vibe":       true,
+		"zcode":      true,
 		"openclaude": true,
 		"continue":   true,
 		"aider":      true}

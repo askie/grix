@@ -1,13 +1,16 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/askie/grix/backend/internal/gateway/credential"
 	"github.com/askie/grix/backend/internal/gateway/upstream"
+	"github.com/askie/grix/backend/internal/gateway/wallet"
 )
 
 // buildOpenAIUpstream 按厂商构造 OpenAI 协议转发适配器（服务 Codex 及一切 OpenAI 兼容客户端）。
@@ -48,4 +51,36 @@ func (h *Handler) ChatCompletions(c *gin.Context) {
 // 其他上游按能力回落到 Chat Completions 桥接。
 func (h *Handler) Responses(c *gin.Context) {
 	h.serveResponses(c)
+}
+
+// ChargeReceipt answers only for this virtual key. Unknown, failed, pending,
+// zero-cost and other keys' requests are indistinguishable.
+func (h *Handler) ChargeReceipt(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	token := extractBearerToken(c.GetHeader("Authorization"))
+	if token == "" {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	auth, err := h.Wallets.Authenticate(token)
+	if errors.Is(err, wallet.ErrKeyNotFound) || errors.Is(err, wallet.ErrKeyRevoked) {
+		c.Status(http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	id := c.Param("id")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	paid, err := h.Wallets.HasCharge(auth, id)
+	if err != nil {
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"charged": paid, "request_id": id})
 }

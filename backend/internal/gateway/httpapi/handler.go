@@ -213,6 +213,11 @@ func (h *Handler) serve(c *gin.Context, p protocol) {
 	}
 
 	requestID := strconv.FormatInt(snowflake.GenID(), 10)
+	// The response starts before Settle. This identifier is only a lookup
+	// handle, never evidence of a charge or authority to inspect the wallet.
+	if c.GetHeader("X-Grix-Receipt") == "1" {
+		c.Header("X-Grix-Request-ID", requestID)
+	}
 
 	// 转发给厂商的请求必须跟"客户端到网关"这条连接的生命周期解耦：用户若在最后一块带usage的数据到达前断线，
 	// 不能让厂商侧请求跟着被取消——否则读不到usage、判定不扣费，可厂商那边token已真实生成并计费，形成"卡点断线白嫖"。

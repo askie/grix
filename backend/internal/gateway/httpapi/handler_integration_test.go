@@ -442,3 +442,52 @@ func TestIntegrationEchoedModelWithoutPricingStillSettles(t *testing.T) {
 	assert.Equal(t, "settled", entries[0].Status)
 	assert.Equal(t, "deepseek-flash", entries[0].Model)
 }
+
+func TestChargeReceiptUsesOriginalKeyAndSettledLedger(t *testing.T) {
+	fx := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("X-Grix-Receipt"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"test","model":"deepseek-flash","choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}}`)
+	})
+	fx.router.GET("/openai/v1/receipts/:id", fx.handler.ChargeReceipt)
+	post := func(key string, optIn bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/openai/v1/chat/completions", strings.NewReader(`{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}]}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		if optIn {
+			req.Header.Set("X-Grix-Receipt", "1")
+		}
+		rec := httptest.NewRecorder()
+		fx.router.ServeHTTP(rec, req)
+		return rec
+	}
+	get := func(key, id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/openai/v1/receipts/"+id, nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		fx.router.ServeHTTP(rec, req)
+		assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
+		return rec
+	}
+	assert.Empty(t, post(fx.plainKey, false).Result().Header.Get("X-Grix-Request-ID"))
+	assert.Empty(t, post("invalid", true).Result().Header.Get("X-Grix-Request-ID"))
+	before := fx.balance()
+	rec := post(fx.plainKey, true)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	id := rec.Result().Header.Get("X-Grix-Request-ID")
+	require.NotEmpty(t, id)
+	require.True(t, fx.balance().LessThan(before))
+	assert.JSONEq(t, `{"charged":true,"request_id":"`+id+`"}`, get(fx.plainKey, id).Body.String())
+	other, _, err := fx.handler.Wallets.IssueVirtualKey(fx.walletID, "other")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"charged":false,"request_id":"`+id+`"}`, get(other, id).Body.String())
+	auth, err := fx.handler.Wallets.Authenticate(fx.plainKey)
+	require.NoError(t, err)
+	require.NoError(t, fx.handler.Wallets.RecordFailure(fx.walletID, auth.VirtualKey.ID, "42", "deepseek", "deepseek-flash"))
+	for _, rid := range []string{"42", "43"} {
+		assert.JSONEq(t, `{"charged":false,"request_id":"`+rid+`"}`, get(fx.plainKey, rid).Body.String())
+	}
+	assert.Equal(t, 400, get(fx.plainKey, "invalid").Code)
+	assert.Equal(t, 401, get("wrong", id).Code)
+	require.NoError(t, fx.handler.Wallets.RevokeVirtualKey(auth.VirtualKey.ID))
+	assert.Equal(t, 401, get(fx.plainKey, id).Code)
+}

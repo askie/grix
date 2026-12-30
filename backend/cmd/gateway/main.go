@@ -109,6 +109,7 @@ func main() {
 	// /openai/v1/responses：Codex / 新版 OpenAI SDK 主入口；DeepSeek 走官方 Responses，
 	// 其他厂商按能力回落到 chat/completions 桥接。
 	router.POST("/openai/v1/chat/completions", handler.ChatCompletions)
+	router.GET("/openai/v1/receipts/:id", handler.ChargeReceipt)
 	router.POST("/openai/v1/responses", handler.Responses)
 	router.POST("/openai/v1/messages", handler.Messages)
 	router.POST("/anthropic/v1/messages", handler.Messages)

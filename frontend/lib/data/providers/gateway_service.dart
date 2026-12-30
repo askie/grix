@@ -315,6 +315,8 @@ class GatewayService extends GetxService {
     'kilo',
     'mimo',
     'goose',
+    'vibe',
+    'zcode',
     'openclaude',
     'continue',
     'aider',

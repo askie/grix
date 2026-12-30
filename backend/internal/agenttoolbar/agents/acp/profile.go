@@ -27,6 +27,12 @@ func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotoc
 			for i := range item.Commands {
 				item.Commands[i].Source = "cli"
 			}
+			if in.Binding.Cwd != "" && in.Runtime.Online && slices.Contains(in.Runtime.Capabilities, "cli_inspect_v1") {
+				item.Commands = append(item.Commands,
+					toolprotocol.CommandItem{ID: "/models", Name: "/models", Exec: "/models", Source: "cli", Description: "查看当前会话可用模型和推理等级"},
+					toolprotocol.CommandItem{ID: "/tokens", Name: "/tokens", Exec: "/tokens", Source: "cli", Description: "查看当前会话可用的 Token 统计"},
+				)
+			}
 			if p.Profile.Provider == "acp" && !in.Run.HasActiveRun && in.Runtime.Online {
 				for _, name := range []string{"help", "context", "diff", "usage", "compact", "review"} {
 					if cliCommandAvailable(in.Binding.Meta["cli_commands"], name) {
@@ -55,7 +61,7 @@ func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotoc
 		Disabled: !in.Runtime.Online || !in.Runtime.HasLocalAction("session_control"),
 		Options:  []toolprotocol.Option{{OptionID: "status", Label: "查看状态"}, {OptionID: "unbind", Label: "解绑", Disabled: in.Run.HasActiveRun}},
 	})
-	if p.Profile.Provider == "acp" && in.Runtime.Online {
+	if (p.Profile.Provider == "acp" || p.Profile.Provider == "zcode") && in.Runtime.Online {
 		if item, ok := cliContextWindow(in.Binding.Meta); ok {
 			snap.Items = append(snap.Items, item)
 		}

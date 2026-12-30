@@ -328,3 +328,14 @@ func (s *Service) ListTopupRecords(walletID int64, page, pageSize int) ([]model.
 	}
 	return records, total, nil
 }
+
+// HasCharge exposes only the existence of a committed charge for the
+// authenticated key. A sibling key under the same wallet cannot inspect it.
+func (s *Service) HasCharge(auth *AuthResult, requestID string) (bool, error) {
+	var found []int64
+	err := s.db.Model(&model.GatewayLedgerEntry{}).
+		Where("wallet_id = ? AND virtual_key_id = ? AND request_id = ?", auth.Wallet.ID, auth.VirtualKey.ID, requestID).
+		Where("status = ? AND cost > 0 AND completion_tokens > 0", model.GatewayLedgerStatusSettled).
+		Limit(1).Pluck("id", &found).Error
+	return len(found) != 0, err
+}

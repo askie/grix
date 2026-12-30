@@ -34,6 +34,8 @@ void main() {
       'kilo',
       'mimo',
       'goose',
+      'vibe',
+      'zcode',
       'openclaude',
       'continue',
       'aider',
@@ -42,7 +44,7 @@ void main() {
       expect(GatewayService.nativeProviderClientTypes, contains(id));
       expect(GatewayService.autoConfigureOnCreation(id), isFalse);
     }
-    for (final id in ['amp', 'droid', 'cline', 'rovodev', 'zcode']) {
+    for (final id in ['amp', 'droid', 'cline', 'rovodev', 'jcode']) {
       expect(GatewayService.supportedClientTypes, isNot(contains(id)));
     }
   });

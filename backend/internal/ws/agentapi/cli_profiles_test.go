@@ -458,6 +458,16 @@ func TestCLIHistoryAndCommands(t *testing.T) {
 		if len(snap.Items[0].Commands) != 3 {
 			t.Fatal(p.ID, snap)
 		}
+		in.Runtime.Capabilities = append(in.Runtime.Capabilities, "cli_inspect_v1")
+		snap, _ = pkg.Build(context.Background(), in)
+		if cmds := snap.Items[0].Commands; len(cmds) != 5 || cmds[3].Exec != "/models" || cmds[4].Exec != "/tokens" {
+			t.Fatal(p.ID, cmds)
+		}
+		in.Runtime.Online = false
+		snap, _ = pkg.Build(context.Background(), in)
+		if len(snap.Items[0].Commands) != 3 {
+			t.Fatal(p.ID, "offline inspection")
+		}
 	}
 }
 
@@ -543,7 +553,7 @@ func TestCLIProfileContextWindow(t *testing.T) {
 					t.Fatal(p.ID, item)
 				}
 			}
-			if visible != (p.Provider == "acp" && (used == float64(90) || used == 0)) {
+			if visible != ((p.Provider == "acp" || p.Provider == "zcode") && (used == float64(90) || used == 0)) {
 				t.Fatal(p.ID, used, visible)
 			}
 		}
