@@ -12,6 +12,8 @@ For explicit imports of disk-backed ACP sessions, derive the history provider fr
 
 Manual profiles and disk imports reserve the same binding row before seeding history. Reject missing IDs on versioned rows and retain retired generations across rebinds. When an incomplete import is rebound, wrap its nonempty cursor as `resume:<base64url(previous generation)>:<cursor>` under the binding lock. The connector checks the previous scope and original content digest before resuming. The backend checks the current generation at commit. Completed imports stay closed.
 
+On a plain open after unbinding a versioned disk ACP session, the owning node sends the last retired generation in `acp_reopen_after`. The connector persists a fresh generation and reports both generations, the directory and the native session on ready and opened. Either message can activate the row under lock. Ignore retired generations and metadata-only attempts to activate the row. Keep the busy state across duplicate confirmations and quota updates. Only plain sessions may replace a lost native session through a matching recreation event.
+
 ## Alternatives
 
 Publishing arbitrary names from the process would expand the curated catalog. Treating an empty list as missing would preserve stale options.
@@ -20,7 +22,7 @@ Publishing arbitrary names from the process would expand the curated catalog. Tr
 
 Older connectors can continue using static menus. The manual CLI profiles keep their separate `cli_commands` contract. A pending setting receipt indicates a saved preference for later use.
 
-New disk-backed imports require a generation before the first history page. This prevents a delayed open acknowledgement from selecting the unversioned sync path. Ordinary ACP chats keep their existing flow.
+New disk-backed imports require a generation before the first history page. This prevents a delayed open acknowledgement from selecting the unversioned sync path. Ordinary chats without a versioned binding keep their existing flow. Both peers need reopen support for previously versioned chats. An older peer cannot reactivate the row with unversioned messages.
 
 A connector without resume support cannot continue a wrapped cursor until upgraded. Resetting to page zero could mix a changed source with positional message IDs already committed.
 
@@ -29,3 +31,5 @@ A connector without resume support cannot continue a wrapped cursor until upgrad
 See TestAcpMenuOnlyNarrowsNativeCommands and TestToolbarPendingOutcomes in the backend tests.
 
 Import coverage includes TestSessionBindProviderFromOwnedAgent, TestConfirmACPImportKeepsReadyState, TestDiskACPImportCardGeneration, TestACPImportRetryAndRebind and TestCLIHistoryRetainsSnapshotOnCursorRejection. The TestCLIRegression cases exercise missing IDs, multiple retired generations, delayed pages and partial import recovery.
+
+TestDiskACPPlainReopen covers all eight disk-backed ACP brands, including duplicate opens, repeated unbinds and delayed messages.

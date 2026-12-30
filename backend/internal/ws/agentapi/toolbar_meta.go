@@ -116,7 +116,7 @@ func mergeToolbarMeta(dst, src map[string]any) map[string]any {
 	_, hasModels := src["available_models"]
 	for key, value := range src {
 		key = strings.TrimSpace(key)
-		if key == "" || key == "requires_cli_binding_id" || key == "retired_cli_binding_id" || key == "retired_cli_binding_ids" {
+		if key == "" || key == "acp_reopen_after" || key == "plain_acp_binding" || key == "requires_cli_binding_id" || key == "retired_cli_binding_id" || key == "retired_cli_binding_ids" {
 			continue
 		}
 		if isToolbarMetaNullableKey(key) {

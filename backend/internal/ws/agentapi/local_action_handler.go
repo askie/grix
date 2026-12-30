@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -2046,6 +2047,28 @@ func (m *Manager) localConnIsAuthoritativeForOwner(agentID, ownerID int64) bool 
 	return route == m.getNodeID()
 }
 
+// Attach the last retired generation only to an explicit plain open, on the
+// node owning the connection. Imports have their own reservation protocol.
+func prepareACPReopen(conn *agentConn, action *protocol.LocalActionPayload) error {
+	if action.ActionType != "session_control" || !model.HasDiskACPHistory(conn.clientType) ||
+		resultString(action.Params, "verb") != "open" || resultString(action.Params, "agent_session_id") != "" {
+		return nil
+	}
+	action.Params = maps.Clone(action.Params)
+	delete(action.Params, "acp_reopen_after")
+	sid := resultString(action.Params, "session_id")
+	row, found, err := toolstore.LoadBinding(context.Background(), conn.agentID, sid)
+	if err != nil {
+		return err
+	}
+	if found && row.ProviderKey == "acp" && row.Status == "unbound" && row.Cwd == "" {
+		if previous := toolbarMetaString(row.Meta, "retired_cli_binding_id"); previous != "" {
+			action.Params["acp_reopen_after"] = previous
+		}
+	}
+	return nil
+}
+
 // SendLocalActionForOwner 按发起者 owner 精确选连接下发 local_action。
 // ownerID<=0 非法，直接失败（fail-closed），绝不回退主连接。
 // 这是 agent 共享反向下发的精确版本，避免被共享者的请求落到主人的 connector。
@@ -2073,6 +2096,11 @@ func (m *Manager) SendLocalActionForOwner(agentID, ownerID int64, action protoco
 	}
 	if !hasDeclaredName(conn.localActions, actionType) {
 		logger.L.Warnf("send local_action skipped agent=%d adapter=%s: action_type=%s not declared", agentID, conn.adapterID, actionType)
+		return false
+	}
+
+	if err := prepareACPReopen(conn, &action); err != nil {
+		logger.L.Warnf("cannot verify ACP reopen agent=%d err=%v", agentID, err)
 		return false
 	}
 
@@ -2383,6 +2411,10 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	if id := firstNonEmpty(resultString(result, "cli_binding_id"), resultString(binding, "cli_binding_id")); model.HasDiskACPHistory(conn.clientType) && id != "" {
 		meta["cli_binding_id"] = id
 		meta["acp_session_id"] = firstNonEmpty(resultString(result, "acp_session_id"), resultString(binding, "acp_session_id"), resultString(binding, "agentSessionId"))
+		if pending.kind == "session_control" && pending.referenceID == "open" && resultString(result, "outcome") == "opened" &&
+			resultString(binding, "aibotSessionId") == pending.sessionID && resultString(binding, "providerKey") == "acp" {
+			meta["acp_reopen_after"] = resultString(binding, "acp_reopen_after")
+		}
 		unbound := resultString(result, "outcome") == "unbound"
 		if persistACPImportUpdate(pending.agentID, pending.sessionID, firstNonEmpty(resultString(result, "cwd"), resultString(binding, "cwd")), firstNonEmpty(resultString(binding, "workerStatus"), resultString(binding, "worker_status")), meta, unbound) && unbound {
 			deleteBindingCardMsgID(context.Background(), pending.agentID, pending.sessionID)

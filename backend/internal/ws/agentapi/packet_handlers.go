@@ -1781,23 +1781,49 @@ func acceptCLITaskID(p model.CLIProfile, record toolstore.BindingRecord, incomin
 		record.BindingID == "" || record.BindingID == incoming
 }
 
-// Imported legacy ACP sessions also carry a workspace generation. Their
-// ordinary (non-imported) sessions still use the original, unversioned path.
+// An imported session and every subsequent plain open in this chat are
+// versioned. Compare against the last retirement under the same row lock
+// as the write, whether the ready card or the open acknowledgement wins.
 func persistACPImportUpdate(agentID int64, sessionID, cwd, status string, meta map[string]any, unbound bool) bool {
 	id := toolbarMetaString(meta, "cli_binding_id")
-	applied, err := toolstore.UpdateACPImport(context.Background(), agentID, sessionID, func(row *toolstore.BindingRecord) bool {
+	native := toolbarMetaString(meta, "acp_session_id")
+	previous := toolbarMetaString(meta, "acp_reopen_after")
+	applied, err := toolstore.ChangeBinding(context.Background(), agentID, sessionID, false, func(row *toolstore.BindingRecord) bool {
 		current := toolbarMetaString(row.Meta, "cli_binding_id")
-		if id == "" || current != "" && current != id || row.Retired(id) {
+		if row.ProviderKey != "acp" || row.Status == "deleted" || id == "" || current != "" && current != id || row.Retired(id) {
+			return false
+		}
+		if row.Status == "unbound" {
+			if previous == "" || previous != toolbarMetaString(row.Meta, "retired_cli_binding_id") ||
+				status != "ready" || cwd == "" || native == "" || row.Cwd != "" || row.BindingID != "" ||
+				(toolbarMetaString(meta, "outcome") != "binding_ready" && toolbarMetaString(meta, "outcome") != "opened") {
+				return false
+			}
+			row.Cwd, row.BindingID, row.Status = cwd, native, "active"
+			row.Meta["requires_cli_binding_id"] = true
+			row.Meta["plain_acp_binding"] = true
+		} else if row.Cwd == "" || previous != "" && current != id {
 			return false
 		}
 		if unbound {
 			row.Retire(id)
 			return true
 		}
-		if cwd != row.Cwd || row.BindingID == "" || toolbarMetaString(meta, "acp_session_id") != row.BindingID {
+		if cwd != row.Cwd || native == "" || row.BindingID == "" {
 			return false
 		}
-		if status != "" {
+		if native != row.BindingID {
+			// Plain sessions may be recreated by the connector after a missing
+			// native session. Imported history must always stay pinned.
+			if row.Meta["plain_acp_binding"] != true || status != "ready" ||
+				toolbarMetaString(meta, "outcome") != "binding_recreated" ||
+				toolbarMetaString(meta, "previous_session_id") != row.BindingID ||
+				toolbarMetaString(meta, "recreated_session_id") != native {
+				return false
+			}
+			row.BindingID = native
+		}
+		if status != "" && !(current == id && previous != "" && row.WorkerStatus == "busy") {
 			row.WorkerStatus = status
 		}
 		normalizeSettingsStateMeta(meta, row.Meta, time.Now())
@@ -1844,6 +1870,9 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		return false
 	}
 	if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(meta, "cli_binding_id") != "" {
+		if metadataOnly {
+			workerStatus = ""
+		}
 		return persistACPImportUpdate(conn.agentID, sessionID, cwd, workerStatus, meta, !metadataOnly && workerStatus == "stopped" && cwd == "")
 	}
 	return projectBinding(conn, sessionID, func(record *toolstore.BindingRecord) bool {
@@ -1889,7 +1918,7 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		if cwd != "" {
 			record.Cwd = cwd
 		}
-		if workerStatus != "" {
+		if workerStatus != "" && !(metadataOnly && model.HasDiskACPHistory(conn.clientType)) {
 			record.WorkerStatus = workerStatus
 		}
 		normalizeSettingsStateMeta(meta, record.Meta, time.Now())

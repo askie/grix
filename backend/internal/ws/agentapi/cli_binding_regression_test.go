@@ -59,3 +59,81 @@ func TestCLIRegressionWithdrawnSelectors(t *testing.T) {
 		t.Fatal(next)
 	}
 }
+
+func TestDiskACPPlainReopen(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	ctx := context.Background()
+	m := &Manager{}
+	for _, brand := range []string{"qwen", "kiro", "kimi", "gemini", "copilot", "qodercli", "qoderclicn", "dim"} {
+		t.Run(brand, func(t *testing.T) {
+			conn := &agentConn{agentID: 99, clientType: brand}
+			sid := brand
+			row := toolstore.BindingRecord{AgentID: 99, SessionID: sid, ProviderKey: "acp", BindingID: "native", Cwd: "/old", Status: "active", WorkerStatus: "busy", Meta: map[string]any{"cli_binding_id": "A", "requires_cli_binding_id": true}}
+			if err := toolstore.UpsertBinding(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			card := func(cwd, status string, meta map[string]any, small bool) bool {
+				return m.persistBindingUpdate(conn, sid, cwd, status, meta, small)
+			}
+			load := func() toolstore.BindingRecord {
+				got, found, err := toolstore.LoadBinding(ctx, 99, sid)
+				if !found || err != nil {
+					t.Fatal(found, err)
+				}
+				return got
+			}
+			quota := map[string]any{"cli_binding_id": "A", "acp_session_id": "native", "provider_quota": map[string]any{"remaining": 72}}
+			if !card("/old", "ready", quota, true) || load().WorkerStatus != "busy" || load().Meta["provider_quota"] == nil {
+				t.Fatal("lost quota or worker state")
+			}
+			if !card("", "stopped", map[string]any{"cli_binding_id": "A"}, false) {
+				t.Fatal("unbind")
+			}
+			open := protocol.LocalActionPayload{ActionType: "session_control", Params: map[string]any{"verb": "open", "session_id": sid, "cwd": "/new"}}
+			if err := prepareACPReopen(conn, &open); err != nil || open.Params["acp_reopen_after"] != "A" {
+				t.Fatal(err, open)
+			}
+			ready := map[string]any{"acp_reopen_after": "A", "cli_binding_id": "B", "acp_session_id": "other", "outcome": "binding_ready"}
+			if card("/new", "ready", ready, true) || card("/old", "ready", quota, false) || card("/new", "ready", nil, false) ||
+				card("/new", "ready", map[string]any{"acp_reopen_after": "X", "cli_binding_id": "B", "acp_session_id": "other", "outcome": "binding_ready"}, false) {
+				t.Fatal("stale resurrection")
+			}
+			ack := func() {
+				m.persistToolbarBinding(conn, &pendingLocalAction{agentID: 99, sessionID: sid, kind: "session_control", referenceID: "open"}, protocol.LocalActionResultPayload{Status: "ok", Result: map[string]any{
+					"outcome": "opened", "binding": map[string]any{"aibotSessionId": sid, "providerKey": "acp", "cwd": "/new", "workerStatus": "ready", "agentSessionId": "other", "cli_binding_id": "B", "acp_reopen_after": "A"},
+				}})
+			}
+			if brand == "qwen" {
+				ack()
+			} else if !card("/new", "ready", ready, false) {
+				t.Fatal("ready")
+			}
+			got := load()
+			if got.Cwd != "/new" || got.Status != "active" || got.BindingID != "other" || got.Meta["cli_binding_id"] != "B" || !got.Retired("A") {
+				t.Fatal(got)
+			}
+			if !card("/new", "busy", map[string]any{"cli_binding_id": "B", "acp_session_id": "other"}, false) {
+				t.Fatal("busy")
+			}
+			ack()
+			if !card("/new", "ready", ready, false) || load().WorkerStatus != "busy" || card("/old", "ready", quota, false) || card("/new", "ready", nil, false) {
+				t.Fatal("replay")
+			}
+			if !card("/new", "ready", map[string]any{"cli_binding_id": "B", "acp_session_id": "renewed", "previous_session_id": "other", "recreated_session_id": "renewed", "outcome": "binding_recreated"}, false) || card("/new", "ready", ready, false) {
+				t.Fatal("native recovery")
+			}
+			if !card("", "stopped", map[string]any{"cli_binding_id": "B"}, false) {
+				t.Fatal("unbind again")
+			}
+			ack()
+			ready["cli_binding_id"] = "C"
+			if card("/new", "ready", ready, false) || load().Status != "unbound" {
+				t.Fatal("old reopen after second unbind")
+			}
+			ready["acp_reopen_after"] = "B"
+			if !card("/new", "ready", ready, false) || !load().Retired("A") || !load().Retired("B") {
+				t.Fatal("second reopen")
+			}
+		})
+	}
+}
