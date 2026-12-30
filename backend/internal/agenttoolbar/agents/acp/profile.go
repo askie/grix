@@ -87,7 +87,7 @@ func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotoc
 	}
 	if in.Runtime.HasLocalAction("set_model") {
 		s := shared.ModelSelect(p.Profile.Name)
-		s.Options = shared.ParseMetaOptions(in.Binding.Meta, "available_models")
+		s.Options = shared.CLIModelOptions(in.Binding.Meta)
 		if len(s.Options) > 0 {
 			s.Value = shared.MetaString(in.Binding.Meta, "model_id")
 			s.Badge = shared.OptionLabel(s.Value, s.Options)

@@ -247,6 +247,28 @@ class AgentToolbarOptionModel {
     );
   }
 
+  // Some older toolbars send a display label in value. Prefer an exact ID
+  // before falling back to those labels or case-insensitive matches.
+  static AgentToolbarOptionModel? selected(
+    List<AgentToolbarOptionModel> options,
+    String value,
+  ) {
+    final current = value.trim();
+    if (current.isEmpty) return null;
+    final folded = current.toLowerCase();
+    AgentToolbarOptionModel? label;
+    AgentToolbarOptionModel? fallback;
+    for (final option in options) {
+      if (option.optionId.trim() == current) return option;
+      if (option.label.trim() == current) label ??= option;
+      if (option.optionId.trim().toLowerCase() == folded ||
+          option.label.trim().toLowerCase() == folded) {
+        fallback ??= option;
+      }
+    }
+    return label ?? fallback;
+  }
+
   bool hasSameContent(AgentToolbarOptionModel other) {
     return optionId == other.optionId &&
         label == other.label &&
@@ -482,6 +504,9 @@ class AgentToolbarModel {
   final String sessionId;
   final String agentId;
   final String toolbarId;
+  bool get isCodex =>
+      toolbarId == 'agent-toolbar:codex:v1' ||
+      toolbarId.startsWith('agent-toolbar:codex:v1:');
   final int revision;
   final bool visible;
   final int updatedAt;

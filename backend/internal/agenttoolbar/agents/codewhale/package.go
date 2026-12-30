@@ -146,6 +146,8 @@ func (p *Package) HandleAction(_ context.Context, in core.ActionInput) (toolprot
 func handleSessionControl(in core.ActionInput) (toolprotocol.ActionResult, error) {
 	verb := strings.TrimSpace(in.Request.OptionID)
 	switch verb {
+	case "usage":
+		return handleGetSessionUsage(in)
 	case "status", "stop", "unbind":
 	default:
 		return toolprotocol.ActionResult{

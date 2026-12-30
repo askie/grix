@@ -99,7 +99,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 
 	// 用量条紧跟工作区图标：连接器为 kimi 预拉取官方用量接口并随 binding meta 推送
 	// provider_quota（five_hour + weekly_limit 两档）。
-	if quotaItems := shared.BuildProviderQuotaItems(shared.ParseProviderQuota(in.Binding.Meta), in.Runtime.HasLocalAction("get_rate_limits")); len(quotaItems) > 0 {
+	if quotaItems := shared.BuildProviderQuotaItems(shared.ParseProviderQuota(in.Binding.Meta), in.Runtime.Online && in.Runtime.HasLocalAction("get_rate_limits")); len(quotaItems) > 0 {
 		items = append(items, quotaItems...)
 	}
 

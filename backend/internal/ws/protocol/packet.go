@@ -958,6 +958,7 @@ type AgentToolbarItemPayload struct {
 
 	LocalAction string                           `json:"local_action,omitempty"`
 	Commands    []AgentToolbarCommandItemPayload `json:"commands,omitempty"`
+	ShowToggles bool                             `json:"show_toggles,omitempty"`
 	Toggles     []AgentToolbarToggleItemPayload  `json:"toggles,omitempty"`
 }
 

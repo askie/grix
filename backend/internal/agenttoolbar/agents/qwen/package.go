@@ -84,7 +84,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	modeSelect.Placeholder = "选择审批模式"
 	modeSelect.Value = currentModeID
 	modeSelect.Badge = shared.OptionLabel(currentModeID, qwenModeOptions)
-	modeSelect.Options = qwenModeOptions
+	modeSelect.Options = shared.LiveModes(in.Binding.Meta, qwenModeOptions)
 
 	items = append(items,
 		toolprotocol.Item{
@@ -110,8 +110,10 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 			},
 		},
 		shared.BuildSelect(in, modelSelect),
-		shared.BuildSelect(in, modeSelect),
 	)
+	if len(modeSelect.Options) > 0 {
+		items = append(items, shared.BuildSelect(in, modeSelect))
+	}
 
 	if len(in.Runtime.Skills) > 0 {
 		items = append(items, shared.BuildSkillsItem(in.Runtime.Skills))
@@ -122,7 +124,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	}
 
 	// Provider quota (rate limits from third-party LLM providers)
-	if quotaItems := shared.BuildProviderQuotaItems(shared.ParseProviderQuota(in.Binding.Meta), in.Runtime.HasLocalAction("get_rate_limits")); len(quotaItems) > 0 {
+	if quotaItems := shared.BuildProviderQuotaItems(shared.ParseProviderQuota(in.Binding.Meta), in.Runtime.Online && in.Runtime.HasLocalAction("get_rate_limits")); len(quotaItems) > 0 {
 		items = append(items, quotaItems...)
 	}
 

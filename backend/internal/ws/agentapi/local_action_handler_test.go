@@ -940,8 +940,8 @@ func TestHandleLocalActionResult_CodexGetContextRefreshesToolbarSnapshot(t *test
 	if err := json.Unmarshal(raw, &payloadMap); err != nil {
 		t.Fatalf("decode fanout payload: %v", err)
 	}
-	if got := payloadMap["toolbar_id"]; got != "agent-toolbar:codex:v1" {
-		t.Fatalf("toolbar_id=%v want agent-toolbar:codex:v1", got)
+	if got, _ := payloadMap["toolbar_id"].(string); !strings.HasPrefix(got, "agent-toolbar:codex:v1:b.") {
+		t.Fatalf("toolbar_id=%v want scoped Codex toolbar", got)
 	}
 	rawItems, _ := payloadMap["items"].([]any)
 	if len(rawItems) == 0 {

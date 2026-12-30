@@ -117,7 +117,13 @@ func (r *Resolver) Resolve(ctx context.Context, ownerID int64, sessionID string,
 	if err != nil {
 		return core.BuildInput{}, err
 	}
-	binding = mergeGeminiBinding(ctx, profile.ClientType, agent.ID, sessionID, binding)
+	if binding.Status == "unbound" && binding.Cwd == "" {
+		// Ignore stale projections from older servers and Gemini's auxiliary
+		// context. Keep retirement history intact in storage.
+		binding.BindingID, binding.WorkerStatus, binding.Meta = "", "", nil
+	} else {
+		binding = mergeGeminiBinding(ctx, profile.ClientType, agent.ID, sessionID, binding)
+	}
 
 	run := toolruntime.RunState{}
 	if r != nil && r.runProvider != nil {

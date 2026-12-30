@@ -728,3 +728,18 @@ func TestPersistBindingFromCardPendingRereportKeepsTimestamp(t *testing.T) {
 		t.Fatalf("applied should overwrite pending: %#v", fourth.Meta)
 	}
 }
+
+func TestDeepSeekSkillsClearViaPendingResult(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	mgr := &Manager{}
+	conn := &agentConn{agentID: 77, clientType: "deepseek", adapterID: "deepseek/grix-bridge-v1"}
+	for _, skills := range [][]any{{map[string]any{"name": "hello", "enabled": true}}, {}} {
+		pending := &pendingLocalAction{agentID: 77, sessionID: "dsh", kind: "dsh_list_skills"}
+		mgr.handlePendingLocalActionResult(conn, pending, protocol.LocalActionResultPayload{Status: "ok", Result: map[string]any{"session_context": map[string]any{"dsh_skills": skills}}})
+		row, _, err := toolstore.LoadBinding(context.Background(), 77, "dsh")
+		got, present := row.Meta["dsh_skills"].([]any)
+		if err != nil || !present || len(got) != len(skills) {
+			t.Fatal(row, err)
+		}
+	}
+}

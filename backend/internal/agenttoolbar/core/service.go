@@ -139,20 +139,27 @@ func (s *Service) handleActionWithSnapshot(
 	if req.TargetAgentID > 0 && req.TargetAgentID != snapshot.AgentID {
 		return rejectAck(snapshot, req, "agent_mismatch", "toolbar target agent mismatch", buildInput.Language)
 	}
-	if isStopOutputAction(req) {
+	if !sameActionScope(req, snapshot.ToolbarID) {
+		if s.notifier != nil {
+			_ = s.notifier.Sync(ctx, ownerID, snapshot)
+		}
+		return rejectAck(snapshot, req, "toolbar_mismatch", "toolbar mismatch", buildInput.Language)
+	}
+	if isStopOutputAction(req) && !buildInput.Run.HasActiveRun {
 		s.clearComposingState(ctx, ownerID, req.SessionID, snapshot.AgentID)
 	}
 	if pkg == nil || !snapshot.Visible {
 		return rejectAck(snapshot, req, "toolbar_unavailable", "toolbar unavailable", buildInput.Language)
-	}
-	if strings.TrimSpace(req.ToolbarID) != snapshot.ToolbarID {
-		return rejectAck(snapshot, req, "toolbar_mismatch", "toolbar mismatch", buildInput.Language)
 	}
 	// 不再因 revision 漂移硬拒绝：run 执行期间 agent_output_status 会频繁刷新工具栏，
 	// revision 持续变动会把"切模式/模型"等本未改变的动作误判为过期并静默丢弃。
 	// 真正的有效性由下面针对"当前最新快照"的 FindItem/Disabled/validateActionRequest
 	// 校验保证：item 不在、被禁用或选项失效才拒绝；否则按当前快照正常下发。
 	item, ok := snapshot.FindItem(strings.TrimSpace(req.ItemID))
+	// Older snapshots used a distinct action name for each quota window.
+	if ok && item.LocalAction == "get_rate_limits" && item.ActionID == "get_rate_limits" && req.ActionID == item.ItemID {
+		req.ActionID = item.ActionID
+	}
 	if !ok || !matchesToolbarItemAction(item, req) {
 		if strings.HasPrefix(strings.TrimSpace(req.ActionID), gatewayRelayToggleActionPrefix) {
 			// 中转按钮的版本化 ActionID 不匹配 = 用户点的是旧快照：
@@ -195,7 +202,7 @@ func (s *Service) handleActionWithSnapshot(
 			Snapshot:   snapshot,
 			Item:       item,
 			Request:    req,
-			Executor:   s.executor,
+			Executor:   scopedExecutor(s.executor, buildInput),
 		})
 	}
 	ack := buildAckFromResult(snapshot, req, result, actionErr, buildInput.Language)
@@ -368,7 +375,7 @@ func normalizeSnapshot(snapshot toolprotocol.Snapshot, buildInput BuildInput, pk
 	snapshot.SessionID = buildInput.Session.SessionID
 	snapshot.AgentID = buildInput.Agent.AgentID
 	if pkg != nil {
-		snapshot.ToolbarID = buildToolbarID(pkg.Key())
+		snapshot.ToolbarID = scopedToolbarID(buildToolbarID(pkg.Key()), buildInput)
 	} else if strings.TrimSpace(snapshot.ToolbarID) == "" {
 		snapshot.ToolbarID = buildToolbarID("none")
 	}

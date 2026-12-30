@@ -78,3 +78,11 @@ func TestBuildSelectStates(t *testing.T) {
 		t.Fatalf("custom empty tooltip: %q", got)
 	}
 }
+
+func TestCLIModelsUseExactIDs(t *testing.T) {
+	meta := map[string]any{"available_models": []any{map[string]any{"id": "vendor/A"}, map[string]any{"id": "vendor/a"}, map[string]any{"id": "vendor/a"}}}
+	got := CLIModelOptions(meta)
+	if len(got) != 2 || got[0].OptionID != "vendor/A" || got[1].OptionID != "vendor/a" {
+		t.Fatal(got)
+	}
+}

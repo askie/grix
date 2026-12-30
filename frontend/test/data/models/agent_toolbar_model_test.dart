@@ -4,6 +4,25 @@ import 'package:grix/data/models/agent_toolbar_model.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('scoped Codex toolbars retain queue controls', () {
+    for (final suffix in ['', ':b.123:r.456', ':r.456']) {
+      final toolbar = AgentToolbarModel.fromJson({
+        'toolbar_id': 'agent-toolbar:codex:v1$suffix',
+      });
+      expect(toolbar.isCodex, isTrue);
+    }
+  });
+
+  test('exact model ID takes priority over labels and folded IDs', () {
+    final options = [
+      for (final id in ['vendor/A', 'vendor/a'])
+        AgentToolbarOptionModel(optionId: id, label: 'Same', disabled: false),
+    ];
+    expect(AgentToolbarOptionModel.selected(options, 'vendor/a'), options.last);
+    expect(AgentToolbarOptionModel.selected(options, 'vendor/A'), options.first);
+    expect(AgentToolbarOptionModel.selected(options, 'Same'), options.first);
+  });
+
   test('skill command toggles are opt-in and participate in equality', () {
     final item = AgentToolbarItemModel.fromJson({
       'item_id': 'skills',

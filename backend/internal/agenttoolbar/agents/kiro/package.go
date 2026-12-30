@@ -116,7 +116,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	pq := shared.ParseProviderQuota(in.Binding.Meta)
 	if quotaItems := shared.BuildProviderQuotaItems(
 		pq,
-		pq != nil && in.Runtime.HasLocalAction("get_rate_limits"),
+		pq != nil && in.Runtime.Online && in.Runtime.HasLocalAction("get_rate_limits"),
 	); len(quotaItems) > 0 {
 		items = append(items, quotaItems...)
 	}
@@ -129,8 +129,11 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	modeSelect := shared.ModeSelect("Kiro")
 	modeSelect.Value = currentModeID
 	modeSelect.Badge = shared.OptionLabel(currentModeID, kiroModeOptions)
-	modeSelect.Options = kiroModeOptions
-	items = append(items, shared.BuildSelect(in, modelSelect), shared.BuildSelect(in, modeSelect))
+	modeSelect.Options = shared.LiveModes(in.Binding.Meta, kiroModeOptions)
+	items = append(items, shared.BuildSelect(in, modelSelect))
+	if len(modeSelect.Options) > 0 {
+		items = append(items, shared.BuildSelect(in, modeSelect))
+	}
 
 	items = append(items, buildKiroContextCompactProgressItem(in))
 

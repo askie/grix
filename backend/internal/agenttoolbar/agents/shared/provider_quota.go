@@ -191,7 +191,7 @@ func BuildProviderQuotaItems(quota *ProviderQuota, hasLocalAction bool) []toolpr
 			ItemID:         "provider_quota_" + tier.Name,
 			GroupID:        "provider_quota",
 			Kind:           toolprotocol.ItemKindProgress,
-			ActionID:       "provider_quota_" + tier.Name,
+			ActionID:       "get_rate_limits",
 			Variant:        "secondary",
 			Percent:        tier.UsedPercent,
 			CenterText:     centerText,
@@ -212,6 +212,9 @@ func BuildProviderQuotaItems(quota *ProviderQuota, hasLocalAction bool) []toolpr
 	// 查询失败（quota.Error 非空）不渲染错误项：错误的按钮不展示给用户，
 	// 与 nil quota 一样静默缺省，等待下次刷新数据到达。
 
+	for i := range items {
+		items[i].Disabled = !hasLocalAction
+	}
 	return items
 }
 
@@ -227,7 +230,7 @@ func buildCurrencyBalanceButton(providerLabel string, balance *BalanceInfo) tool
 		ItemID:      "provider_quota_balance",
 		GroupID:     "provider_quota",
 		Kind:        toolprotocol.ItemKindButton,
-		ActionID:    "provider_quota_balance",
+		ActionID:    "get_rate_limits",
 		Label:       label,
 		Variant:     "secondary",
 		Tooltip:     tooltip,
@@ -271,7 +274,7 @@ func buildBalanceProgressItem(balance *BalanceInfo) toolprotocol.Item {
 		ItemID:         "provider_quota_balance",
 		GroupID:        "provider_quota",
 		Kind:           toolprotocol.ItemKindProgress,
-		ActionID:       "provider_quota_balance",
+		ActionID:       "get_rate_limits",
 		Variant:        "secondary",
 		Percent:        pct,
 		CenterText:     centerText,

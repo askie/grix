@@ -86,8 +86,13 @@ func (p agentToolbarActiveRunProvider) LoadRunState(ctx context.Context, ownerID
 	// composing activity, synthesize a RunState so the toolbar shows the
 	// stop button.  This covers agents (like Kiro) that continue sending
 	// tool-call messages after event_result has cleared the tracked run.
-	hasComposing := agentID > 0 && handler.HasAgentComposingActivity(ctx, sessionID, agentID)
+	activity, hasComposing := handler.AgentComposingActivity(ctx, sessionID, agentID)
 	if hasComposing {
+		composingRef := fmt.Sprintf("%q/%q", activity.RefEventID, activity.RefMsgID)
+		if activity.RefEventID == "" && activity.RefMsgID == "" {
+			// With no event identity, a newer heartbeat requires a fresh click.
+			composingRef = fmt.Sprint(activity.UpdatedAt)
+		}
 		logger.L.Debugf(
 			"[queue-debug] LoadRunState owner=%d session=%s agent=%d source=composing has_active=true",
 			ownerID, sessionID, agentID,
@@ -95,6 +100,7 @@ func (p agentToolbarActiveRunProvider) LoadRunState(ctx context.Context, ownerID
 		return toolruntime.RunState{
 			HasActiveRun: true,
 			State:        "composing",
+			ComposingRef: composingRef,
 			CanStop:      true,
 			AgentID:      agentID,
 			UpdatedAt:    time.Now().UnixMilli(),
@@ -184,23 +190,11 @@ func extractToolbarDisplayLabel(params map[string]any) string {
 	return label
 }
 
-// clearComposingStateImmediately clears every active agent-API sourced composing
-// activity for the session as soon as the user presses the toolbar stop button.
-// This is the single, backend-side mechanism shared by all agents; it runs
-// before any agent-specific stop dispatch so the composing indicator disappears
-// immediately even if the downstream stop request fails or is slow.
-func (e agentToolbarExecutor) clearComposingStateImmediately(ctx context.Context, sessionID string) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	_ = handler.ClearAgentComposingActivityBySession(ctx, nil, sessionID)
-}
-
 func (e agentToolbarExecutor) ClearComposingState(ctx context.Context, req core.StopOutputRequest) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return handler.ClearAgentComposingActivityBySession(ctx, nil, req.SessionID)
+	return handler.ClearAgentComposingActivity(ctx, nil, req.SessionID, req.AgentID)
 }
 
 func (e agentToolbarExecutor) StopOutput(ctx context.Context, req core.StopOutputRequest) error {
@@ -211,14 +205,13 @@ func (e agentToolbarExecutor) StopOutput(ctx context.Context, req core.StopOutpu
 		"[stop-trace] toolbar StopOutput enter owner=%d session=%s agent=%d run_id=%s",
 		req.OwnerID, req.SessionID, req.AgentID, strings.TrimSpace(req.RunID),
 	)
-	// 用户点击停止按钮后，第一时间在 backend 清除 composing 状态，对所有 agent 统一处理。
-	e.clearComposingStateImmediately(ctx, req.SessionID)
 	// Composing-only stop: no real run tracked, but agent has composing activity.
 	if strings.TrimSpace(req.RunID) == "" {
 		logger.L.Infof(
 			"[stop-trace] toolbar StopOutput composing-only session=%s agent=%d (no tracked run)",
 			req.SessionID, req.AgentID,
 		)
+		_ = e.ClearComposingState(ctx, req)
 		return e.stopComposingOnly(ctx, req)
 	}
 	ack, run, err := e.mgr.RequestOutputStop(req.OwnerID, req.SessionID, req.RunID)
@@ -232,7 +225,7 @@ func (e agentToolbarExecutor) StopOutput(ctx context.Context, req core.StopOutpu
 		}
 		return err
 	}
-	if run == nil {
+	if run == nil || run.AgentID != req.AgentID || run.EventID != req.RunID || !ack.Accepted {
 		logger.L.Warnf(
 			"[stop-trace] toolbar StopOutput active run not found session=%s run_id=%s",
 			req.SessionID, strings.TrimSpace(req.RunID),
@@ -243,6 +236,7 @@ func (e agentToolbarExecutor) StopOutput(ctx context.Context, req core.StopOutpu
 		"[stop-trace] toolbar StopOutput accepted session=%s run_id=%s stop_id=%s agent=%d -> dispatch event_stop",
 		req.SessionID, run.EventID, strings.TrimSpace(ack.StopID), run.AgentID,
 	)
+	_ = e.ClearComposingState(ctx, req)
 	handler.ApplyAgentOutputStopLocalEffects(context.Background(), run)
 	if err := e.mgr.DispatchOutputStop(ack, run); err != nil {
 		logger.L.Warnf(
@@ -324,14 +318,11 @@ func (e agentToolbarExecutor) SendStopText(ctx context.Context, req core.StopOut
 		req.OwnerID, req.SessionID, req.AgentID, req.RunID,
 	)
 
-	// 用户点击停止按钮后，第一时间在 backend 清除 composing 状态，对所有 agent 统一处理。
-	e.clearComposingStateImmediately(ctx, req.SessionID)
-
 	tracked := strings.TrimSpace(req.RunID) != ""
 	var ack protocol.AgentOutputStopAckPayload
 	var run *wsagentapi.ActiveRunSnapshot
 	if tracked {
-		// RequestOutputStop 失败（如 run 已不存在）不阻断后续 /stop 下发。
+		// A stale tracked stop must never fall through to a session-wide /stop.
 		var err error
 		ack, run, err = e.mgr.RequestOutputStop(req.OwnerID, req.SessionID, req.RunID)
 		if err != nil {
@@ -339,14 +330,18 @@ func (e agentToolbarExecutor) SendStopText(ctx context.Context, req core.StopOut
 				"[toolbar-stop] RequestOutputStop failed owner=%d session=%s run_id=%s err=%v",
 				req.OwnerID, req.SessionID, req.RunID, err,
 			)
-		} else if run != nil {
-			handler.ApplyAgentOutputStopLocalEffects(ctx, run)
-			logger.L.Infof(
-				"[toolbar-stop] RequestOutputStop ok run_id=%s accepted=%t stop_id=%s stream_msg_id=%d",
-				run.EventID, ack.Accepted, ack.StopID, run.StreamMsgID,
-			)
+			return err
 		}
+		if run == nil || !ack.Accepted || run.EventID != req.RunID || run.AgentID != req.AgentID {
+			return errors.New("active run not found")
+		}
+		handler.ApplyAgentOutputStopLocalEffects(ctx, run)
+		logger.L.Infof(
+			"[toolbar-stop] RequestOutputStop ok run_id=%s accepted=%t stop_id=%s stream_msg_id=%d",
+			run.EventID, ack.Accepted, ack.StopID, run.StreamMsgID,
+		)
 	}
+	_ = e.ClearComposingState(ctx, req)
 
 	// 第一步：发 /stop 文本，让 Hermes 框架走 _dispatch_active_session_command 优雅停止。
 	if !e.mgr.DispatchOwnerCommandText(req.AgentID, req.OwnerID, req.SessionID, "/stop") {
@@ -365,7 +360,7 @@ func (e agentToolbarExecutor) SendStopText(ctx context.Context, req core.StopOut
 	)
 
 	// 第二步：发 event_stop，让插件回 event_stop_ack + event_stop_result，闭环 run 生命周期。
-	if tracked && run != nil {
+	if tracked {
 		if err := e.mgr.DispatchOutputStop(ack, run); err != nil {
 			// event_stop 发送失败不影响已下发的 /stop，但 run 生命周期可能靠超时关闭。
 			logger.L.Warnf("[toolbar-stop] event_stop dispatch failed run_id=%s: %v", req.RunID, err)
@@ -375,11 +370,6 @@ func (e agentToolbarExecutor) SendStopText(ctx context.Context, req core.StopOut
 				run.EventID, ack.StopID, run.AgentID,
 			)
 		}
-	} else if tracked {
-		logger.L.Warnf(
-			"[toolbar-stop] skipping event_stop dispatch: run=nil tracked=%t owner=%d session=%s run_id=%s",
-			tracked, req.OwnerID, req.SessionID, req.RunID,
-		)
 	}
 
 	return nil

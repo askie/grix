@@ -1604,12 +1604,9 @@ func (m *Manager) handleUpdateBindingCard(conn *agentConn, pkt *protocol.Packet)
 	// 必须在 RefreshSession 之前完成，快照才能反映未绑定态；Hermes 的
 	// metadata-only 上报不涉及绑定卡生命周期，绝不触发解绑清理。
 	if !metadataOnly && workerStatus == "stopped" && cwd == "" {
-		if _, manual := model.LookupCLIProfile(conn.clientType); manual || model.HasDiskACPHistory(conn.clientType) {
-			// The generation was already retired under lock. Do not clear a new bind.
-			deleteBindingCardMsgID(context.Background(), conn.agentID, sessionID)
-		} else {
-			clearUnboundBindingState(conn.agentID, sessionID)
-		}
+		// The row was already retired under lock. A second write here could
+		// clear a workspace opened between the two writes.
+		deleteBindingCardMsgID(context.Background(), conn.agentID, sessionID)
 	}
 	if svc := agenttoolbar.GetGlobal(); svc != nil && conn.ownerID > 0 {
 		refreshReason := "binding_update"
@@ -1710,28 +1707,6 @@ func bindingCardSummary(lang, cwd, workerStatus string) (summary, cardStatus str
 		return tooli18n.Tf(lang, "bound_path", cwd), "success"
 	}
 	return tooli18n.T(lang, "bound_ok"), "success"
-}
-
-// clearUnboundBindingState 把会话归位到「未绑定」：清空持久化的 toolbar binding cwd
-// （工具栏快照据此回到未绑定态），并删除 binding 卡消息映射——本次解绑卡与后续
-// binding-missing 卡都会发新消息弹气泡，而不是原地编辑进已失效的旧卡。
-// 供 update_binding_card 的解绑终态（stopped + 空 cwd）与 session_control
-// local_action 的 outcome="unbound" 两条路径共用。
-func clearUnboundBindingState(agentID int64, sessionID string) {
-	if agentID <= 0 || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	ctx := context.Background()
-	record, _, _ := toolstore.LoadBinding(ctx, agentID, sessionID)
-	if strings.TrimSpace(record.Cwd) != "" {
-		record.AgentID = agentID
-		record.SessionID = sessionID
-		record.Cwd = ""
-		if err := toolstore.UpsertBinding(ctx, record); err != nil {
-			logger.L.Warnf("clear unbound binding failed agent=%d session=%s err=%v", agentID, sessionID, err)
-		}
-	}
-	deleteBindingCardMsgID(ctx, agentID, sessionID)
 }
 
 // persistBindingFromCard upserts a toolbar binding record from the update_binding_card payload,
@@ -1840,29 +1815,17 @@ func persistACPImportUpdate(agentID int64, sessionID, cwd, status string, meta m
 // it arrived while the user was re-binding the same native session.
 func projectBinding(conn *agentConn, sessionID string, change func(*toolstore.BindingRecord) bool) bool {
 	ctx := context.Background()
-	_, manual := model.LookupCLIProfile(conn.clientType)
 	disk := model.HasDiskACPHistory(conn.clientType)
-	if manual || model.IsLegacyACPClient(conn.clientType) {
-		applied, err := toolstore.ChangeBinding(ctx, conn.agentID, sessionID, true, func(row *toolstore.BindingRecord) bool {
-			if row.Status == "deleted" || disk && (row.Meta["requires_cli_binding_id"] == true || toolbarMetaString(row.Meta, "cli_binding_id", "retired_cli_binding_id") != "") {
-				return false
-			}
-			return change(row)
-		})
-		if err != nil {
-			logger.L.Warnf("binding projection failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
+	applied, err := toolstore.ChangeBinding(ctx, conn.agentID, sessionID, true, func(row *toolstore.BindingRecord) bool {
+		if row.Status == "deleted" || disk && (row.Meta["requires_cli_binding_id"] == true || toolbarMetaString(row.Meta, "cli_binding_id", "retired_cli_binding_id") != "") {
+			return false
 		}
-		return applied
-	}
-	record, _, err := toolstore.LoadBinding(ctx, conn.agentID, sessionID)
-	if err != nil || !change(&record) {
-		return false
-	}
-	if err := toolstore.UpsertBinding(ctx, record); err != nil {
+		return change(row)
+	})
+	if err != nil {
 		logger.L.Warnf("binding projection failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
-		return false
 	}
-	return true
+	return applied
 }
 
 func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any, metadataOnly bool) bool {
@@ -1879,6 +1842,18 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		record.AgentID = conn.agentID
 		record.SessionID = sessionID
 		record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
+		if _, manual := model.LookupCLIProfile(conn.clientType); !manual && !isHermesConn(conn) {
+			if !metadataOnly && workerStatus == "stopped" && cwd == "" {
+				record.Retire("")
+				return true
+			}
+			if record.Status == "unbound" {
+				if metadataOnly || cwd == "" || model.IsLegacyACPClient(conn.clientType) && workerStatus != "ready" && workerStatus != "connected" {
+					return false
+				}
+				record.Status = "active"
+			}
+		}
 		if p, ok := model.LookupCLIProfile(conn.clientType); ok {
 			unbind := !metadataOnly && workerStatus == "stopped" && cwd == ""
 			opening := !metadataOnly && cwd != "" && (workerStatus == "ready" || workerStatus == "connected")
@@ -1923,9 +1898,6 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		}
 		normalizeSettingsStateMeta(meta, record.Meta, time.Now())
 		record.Meta = mergeToolbarMeta(record.Meta, meta)
-		if model.HasDiskACPHistory(conn.clientType) && !metadataOnly && workerStatus == "stopped" && cwd == "" {
-			record.Cwd = ""
-		}
 		return true
 	})
 }

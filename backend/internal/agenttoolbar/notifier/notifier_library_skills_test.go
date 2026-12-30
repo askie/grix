@@ -8,7 +8,7 @@ import (
 )
 
 func TestToWireSnapshotIncludesLibrarySkills(t *testing.T) {
-	wire := toWireSnapshot(toolprotocol.Snapshot{
+	wire := ToWireSnapshot(toolprotocol.Snapshot{
 		SessionID: "sess-1",
 		AgentID:   9001,
 		LibrarySkills: []toolruntime.LibrarySkillEntry{{
@@ -28,7 +28,7 @@ func TestToWireSnapshotIncludesLibrarySkills(t *testing.T) {
 }
 
 func TestToWireSnapshotIncludesProgressWindowMinutes(t *testing.T) {
-	wire := toWireSnapshot(toolprotocol.Snapshot{
+	wire := ToWireSnapshot(toolprotocol.Snapshot{
 		Items: []toolprotocol.Item{{
 			ItemID:                "rate-limit-extra",
 			Kind:                  toolprotocol.ItemKindProgress,

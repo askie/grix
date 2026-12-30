@@ -49,6 +49,8 @@ class _PendingAgentToolbarSelect {
     if (!matchesItem(item)) {
       return false;
     }
+    final selected = AgentToolbarOptionModel.selected(item.options, item.value);
+    if (selected != null) return selected.optionId == optionId;
     final normalizedOption = optionId.toLowerCase();
     final normalizedLabel = label.toLowerCase();
     final itemValue = item.value.trim().toLowerCase();

@@ -61,6 +61,7 @@ type Profile struct {
 }
 
 type RunState struct {
+	ComposingRef string `json:"-"`
 	HasActiveRun bool   `json:"has_active_run"`
 	RunID        string `json:"run_id"`
 	State        string `json:"state"`

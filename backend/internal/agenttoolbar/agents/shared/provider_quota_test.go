@@ -26,7 +26,7 @@ func TestBuildProviderQuotaItemsCurrencyCNYButton(t *testing.T) {
 	if item.Kind != toolprotocol.ItemKindButton {
 		t.Fatalf("kind=%q want=button", item.Kind)
 	}
-	if item.ItemID != "provider_quota_balance" || item.ActionID != "provider_quota_balance" {
+	if item.ItemID != "provider_quota_balance" || item.ActionID != "get_rate_limits" {
 		t.Fatalf("item/action=%q/%q", item.ItemID, item.ActionID)
 	}
 	if item.GroupID != "provider_quota" {
@@ -252,5 +252,20 @@ func TestParseProviderQuotaPersistedFailureWithoutErrorText(t *testing.T) {
 	items := BuildProviderQuotaItems(quota, true)
 	if len(items) != 0 {
 		t.Fatalf("items=%+v want=0 when quota query failed (no error button)", items)
+	}
+}
+
+func TestQuotaRefreshRequiresCapabilityForEveryWindow(t *testing.T) {
+	q := &ProviderQuota{Tiers: []QuotaTier{{Name: "monthly", UsedPercent: 23}, {Name: "future", UsedPercent: 10}}, Balance: &BalanceInfo{Remaining: 12}}
+	for _, enabled := range []bool{true, false} {
+		items := BuildProviderQuotaItems(q, enabled)
+		if len(items) != 3 {
+			t.Fatal(items)
+		}
+		for _, item := range items {
+			if item.ActionID != "get_rate_limits" || item.Disabled == enabled || item.ItemID == item.ActionID {
+				t.Fatal(item)
+			}
+		}
 	}
 }

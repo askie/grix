@@ -1811,8 +1811,7 @@ Widget _buildChatAgentToolbarButton(
                 controller.pickRemoteFiles();
                 return;
               }
-              if (item.actionId == 'stop_output' &&
-                  toolbar.toolbarId == 'agent-toolbar:codex:v1') {
+              if (item.actionId == 'stop_output' && toolbar.isCodex) {
                 final items = controller.imService.queueItemsForSession(
                   controller.sessionId,
                   agentId: toolbar.agentId,
@@ -2411,9 +2410,10 @@ Widget _buildChatAgentToolbarSelect(
       color: theme.colorScheme.surface,
       onSelected: selectOption,
       itemBuilder: (context) {
+        final selected = AgentToolbarOptionModel.selected(item.options, item.value);
         final orderedOptions = _buildChatToolbarSelectOptionsForMenu(item);
         return orderedOptions.map((option) {
-          final isCurrent = _isChatToolbarOptionCurrent(item, option);
+          final isCurrent = option == selected;
           return PopupMenuItem<String>(
             height: metrics.menuItemHeight,
             value: option.optionId,
@@ -2675,27 +2675,8 @@ String _resolveChatToolbarOptionLabelForValue(AgentToolbarItemModel item) {
   if (value.isEmpty) {
     return '';
   }
-  for (final option in item.options) {
-    if (option.optionId.trim().toLowerCase() == value.toLowerCase()) {
-      final label = option.label.trim();
-      if (label.isNotEmpty) {
-        return label;
-      }
-    }
-  }
-  return value;
-}
-
-bool _isChatToolbarOptionCurrent(
-  AgentToolbarItemModel item,
-  AgentToolbarOptionModel option,
-) {
-  final current = item.value.trim().toLowerCase();
-  if (current.isEmpty) {
-    return false;
-  }
-  return current == option.optionId.trim().toLowerCase() ||
-      current == option.label.trim().toLowerCase();
+  final label = AgentToolbarOptionModel.selected(item.options, value)?.label.trim();
+  return label == null || label.isEmpty ? value : label;
 }
 
 bool _isChatToolbarFolderSelectItem(AgentToolbarItemModel item) {
@@ -2709,9 +2690,9 @@ List<AgentToolbarOptionModel> _buildChatToolbarSelectOptionsForMenu(
   if (!_isChatToolbarFolderSelectItem(item) || item.options.length <= 1) {
     return item.options;
   }
-  final currentIndex = item.options.indexWhere(
-    (option) => _isChatToolbarOptionCurrent(item, option),
-  );
+  final selected = AgentToolbarOptionModel.selected(item.options, item.value);
+  if (selected == null) return item.options;
+  final currentIndex = item.options.indexOf(selected);
   if (currentIndex <= 0) {
     return item.options;
   }

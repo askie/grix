@@ -22,11 +22,12 @@ func (n *Notifier) Sync(ctx context.Context, ownerID int64, snapshot toolprotoco
 	if n == nil || n.fanout == nil || ownerID <= 0 {
 		return nil
 	}
-	n.fanout(ctx, ownerID, wsprotocol.CmdAgentToolbarSync, toWireSnapshot(snapshot))
+	n.fanout(ctx, ownerID, wsprotocol.CmdAgentToolbarSync, ToWireSnapshot(snapshot))
 	return nil
 }
 
-func toWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnapshotPayload {
+// ToWireSnapshot is shared by toolbar GET and subsequent pushes.
+func ToWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnapshotPayload {
 	items := make([]wsprotocol.AgentToolbarItemPayload, 0, len(snapshot.Items))
 	for _, item := range snapshot.Items {
 		options := make([]wsprotocol.AgentToolbarOptionPayload, 0, len(item.Options))
@@ -62,6 +63,7 @@ func toWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnaps
 			ProgressWindowMinutes: item.ProgressWindowMinutes,
 			LocalAction:           item.LocalAction,
 			Commands:              toWireCommands(item.Commands),
+			ShowToggles:           item.ShowToggles,
 			Toggles:               toWireToggles(item.Toggles),
 		})
 	}
@@ -113,6 +115,8 @@ func toWireCommands(commands []toolprotocol.CommandItem) []wsprotocol.AgentToolb
 			Exec:        cmd.Exec,
 			Source:      cmd.Source,
 			Path:        cmd.Path,
+			Managed:     cmd.Managed,
+			SyncState:   cmd.SyncState,
 		})
 	}
 	return out

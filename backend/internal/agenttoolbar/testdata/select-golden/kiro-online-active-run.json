@@ -271,47 +271,6 @@
       "commands": null
     },
     {
-      "item_id": "select_mode",
-      "group_id": "mode_control",
-      "kind": "select",
-      "action_id": "select_mode",
-      "label": "",
-      "icon": "shield",
-      "variant": "secondary",
-      "disabled": false,
-      "loading": false,
-      "selected": false,
-      "tooltip": "切换 Kiro 模式",
-      "badge_text": "approval",
-      "confirm_title": "",
-      "confirm_text": "",
-      "value": "approval",
-      "placeholder": "选择模式",
-      "options": [
-        {
-          "option_id": "kiro_default",
-          "label": "默认编码",
-          "disabled": false
-        },
-        {
-          "option_id": "kiro_planner",
-          "label": "规划模式",
-          "disabled": false
-        },
-        {
-          "option_id": "kiro_guide",
-          "label": "使用指南",
-          "disabled": false
-        }
-      ],
-      "percent": 0,
-      "center_text": "",
-      "progress_desc": "",
-      "progress_detail": "",
-      "local_action": "",
-      "commands": null
-    },
-    {
       "item_id": "thread_compact",
       "group_id": "session_control",
       "kind": "progress",

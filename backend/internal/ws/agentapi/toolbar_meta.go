@@ -45,6 +45,7 @@ var toolbarMetaNullableKeys = map[string]struct{}{
 	"available_presets":           {},
 	"available_profiles":          {},
 	"agent_preset_locked":         {},
+	"applied_thinking_mode":       {},
 	"applied_model_id":            {},
 	"applied_mode_id":             {},
 	"applied_provider_id":         {},
@@ -54,6 +55,8 @@ var toolbarMetaNullableKeys = map[string]struct{}{
 	"rate_limits":                 {},
 	"extra_limits":                {},
 	"settings_error_code":         {},
+	"dsh_skills":                  {},
+	"available_modes":             {},
 	"dsh_plugins":                 {},
 	"dsh_plugin_restart_required": {},
 	// 通用 ACP agent 自己声明的工具栏项。必须可空：agent 清空工具栏时上报

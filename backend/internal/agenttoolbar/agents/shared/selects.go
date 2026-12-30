@@ -20,6 +20,15 @@ func MetaString(meta map[string]any, key string) string {
 // （`[{id, displayName|display_name|label|name}]`）解析成选择器选项：按 id 去重、
 // 空 id 跳过、缺显示名时回落 id。这是各 agent 上报清单的统一契约。
 func ParseMetaOptions(meta map[string]any, key string) []toolprotocol.Option {
+	return parseOptions(meta, key, false)
+}
+
+// CLI model IDs are opaque and the connector compares them byte-for-byte.
+func CLIModelOptions(meta map[string]any) []toolprotocol.Option {
+	return parseOptions(meta, "available_models", true)
+}
+
+func parseOptions(meta map[string]any, key string, exact bool) []toolprotocol.Option {
 	if len(meta) == 0 {
 		return nil
 	}
@@ -38,11 +47,14 @@ func ParseMetaOptions(meta map[string]any, key string) []toolprotocol.Option {
 		if id == "" {
 			continue
 		}
-		// 去重忽略大小写，保留首次出现的写法，避免仅大小写不同的重复项。
-		if _, dup := seen[strings.ToLower(id)]; dup {
+		dedup := id
+		if !exact {
+			dedup = strings.ToLower(id)
+		}
+		if _, dup := seen[dedup]; dup {
 			continue
 		}
-		seen[strings.ToLower(id)] = struct{}{}
+		seen[dedup] = struct{}{}
 		label := ""
 		for _, labelKey := range []string{"display_name", "displayName", "label", "name"} {
 			if label = MetaString(entry, labelKey); label != "" {
@@ -190,4 +202,27 @@ func ProviderSelect(agent string) SelectSpec {
 		Noun:        "供应商",
 		LocalAction: "set_provider",
 	}
+}
+
+// ACP accepts either the advertised ID or its name. Keep the brand's policy
+// and labels. Only clients that omitted the catalog get the legacy defaults.
+func LiveModes(meta map[string]any, allowed []toolprotocol.Option) []toolprotocol.Option {
+	key := "available_modes"
+	if _, present := meta[key]; !present {
+		key = "availableModes"
+		if _, present := meta[key]; !present {
+			return allowed
+		}
+	}
+	live := ParseMetaOptions(meta, key)
+	var options []toolprotocol.Option
+	for _, choice := range allowed {
+		for _, candidate := range live {
+			if strings.EqualFold(choice.OptionID, candidate.OptionID) || strings.EqualFold(choice.OptionID, candidate.Label) {
+				options = append(options, choice)
+				break
+			}
+		}
+	}
+	return options
 }

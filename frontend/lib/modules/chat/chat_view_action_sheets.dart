@@ -257,13 +257,6 @@ class _ChatToolbarSelectSheetState extends State<_ChatToolbarSelectSheet> {
         .toList();
   }
 
-  bool _isCurrent(AgentToolbarOptionModel option) {
-    final current = widget.currentValue.trim().toLowerCase();
-    if (current.isEmpty) return false;
-    return current == option.optionId.trim().toLowerCase() ||
-        current == option.label.trim().toLowerCase();
-  }
-
   @override
   void dispose() {
     _searchController.dispose();
@@ -274,6 +267,10 @@ class _ChatToolbarSelectSheetState extends State<_ChatToolbarSelectSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final options = _visibleOptions;
+    final selected = AgentToolbarOptionModel.selected(
+      widget.options,
+      widget.currentValue,
+    );
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: buildChatBottomSheetFrame(
@@ -317,7 +314,7 @@ class _ChatToolbarSelectSheetState extends State<_ChatToolbarSelectSheet> {
                       itemCount: options.length,
                       itemBuilder: (context, index) {
                         final option = options[index];
-                        final isCurrent = _isCurrent(option);
+                        final isCurrent = option == selected;
                         return Material(type: MaterialType.transparency, child: ListTile(
                           enabled: !option.disabled,
                           leading: Icon(
@@ -2068,7 +2065,7 @@ void showChatQueueSheet(
       (agentId ?? imService.agentToolbarTargetAgentId(sessionId)).trim();
   final toolbar = imService.getAgentToolbar(sessionId);
   final codexToolbar =
-      toolbar?.toolbarId == 'agent-toolbar:codex:v1' &&
+      toolbar?.isCodex == true &&
       (queueAgentId.isEmpty || toolbar?.agentId == queueAgentId);
   showModalBottomSheet(
     context: context,

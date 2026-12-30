@@ -211,18 +211,8 @@
       "placeholder": "选择模式",
       "options": [
         {
-          "option_id": "interactive",
-          "label": "交互模式",
-          "disabled": false
-        },
-        {
           "option_id": "plan",
           "label": "规划模式",
-          "disabled": false
-        },
-        {
-          "option_id": "autopilot",
-          "label": "自动驾驶",
           "disabled": false
         }
       ],

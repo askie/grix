@@ -1021,3 +1021,27 @@ func mustCreateSessionActivityFixture(t *testing.T, sessionID string, user1 int6
 		}
 	}
 }
+
+func TestComposingIsScopedToExecutor(t *testing.T) {
+	prev := store.RDB
+	store.RDB = testutil.NewMockRedis()
+	defer func() { _ = store.RDB.Close(); store.RDB = prev }()
+	ctx := context.Background()
+	add := func(actor, exec int64, kind string) {
+		err := UpsertSessionActivity(ctx, nil, protocol.SessionActivityPayload{SessionID: "group", Active: true, ActorID: actor, ActorType: kind, Kind: protocol.SessionActivityKindComposing, ExecutorID: exec, ExecutorType: protocol.SessionActivityActorTypeAgent, Source: protocol.SessionActivitySourceAgentAPI})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(50, 101, protocol.SessionActivityActorTypeHuman)
+	if !HasAgentComposingActivity(ctx, "group", 101) || HasAgentComposingActivity(ctx, "group", 102) {
+		t.Fatal("delegate misattributed")
+	}
+	add(102, 102, protocol.SessionActivityActorTypeAgent)
+	if err := ClearAgentComposingActivity(ctx, nil, "group", 101); err != nil {
+		t.Fatal(err)
+	}
+	if HasAgentComposingActivity(ctx, "group", 101) || !HasAgentComposingActivity(ctx, "group", 102) {
+		t.Fatal("cleared wrong executor")
+	}
+}

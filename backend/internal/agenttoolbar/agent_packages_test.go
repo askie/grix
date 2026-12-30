@@ -2392,3 +2392,37 @@ func TestDevEcoEffortTracksModelOptions(t *testing.T) {
 		t.Fatalf("requests=%+v", exec.localActions)
 	}
 }
+
+func TestToolbarUsageRoutesToUsageHandler(t *testing.T) {
+	for _, pkg := range []core.Package{codewhale.New(), opencode.New(), deveco.New()} {
+		in := selectGoldenInput(pkg.Key(), selectGoldenScenario{online: true, actions: []string{"session_control", "get_session_usage"}})
+		exec := &packageTestExecutor{}
+		result, err := pkg.HandleAction(context.Background(), core.ActionInput{BuildInput: in, Executor: exec, Request: toolprotocol.ActionRequest{ActionID: "session_control", OptionID: "usage", Event: "select"}})
+		if err != nil || len(exec.localActions) != 1 || exec.localActions[0].ActionType != "get_session_usage" {
+			t.Fatalf("%s: %+v %v", pkg.Key(), result, err)
+		}
+	}
+}
+
+func TestToolbarRespectsWithdrawnACPModes(t *testing.T) {
+	for _, key := range []string{"gemini", "qwen", "reasonix", "kiro", "copilot"} {
+		in := selectGoldenInput(key, selectGoldenScenario{online: true, actions: []string{"set_mode"}})
+		modes := func(meta map[string]any) []toolprotocol.Option {
+			in.Binding.Meta = meta
+			snap, err := selectGoldenPackages[key].Build(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, _ := snap.FindItem("select_mode")
+			return item.Options
+		}
+		before := modes(nil)
+		if len(before) == 0 || len(modes(map[string]any{"available_modes": []any{}})) != 0 {
+			t.Fatal(key)
+		}
+		got := modes(map[string]any{"available_modes": []any{map[string]any{"id": "opaque", "displayName": before[0].OptionID}}})
+		if len(got) != 1 || got[0].OptionID != before[0].OptionID {
+			t.Fatal(key, got)
+		}
+	}
+}

@@ -103,7 +103,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	// 厂商限额（5h/周）：读 binding meta 的 provider_quota（connector 经 models.json 反查后下发）。
 	if quotaItems := shared.BuildProviderQuotaItems(
 		shared.ParseProviderQuota(in.Binding.Meta),
-		in.Runtime.HasLocalAction("get_rate_limits"),
+		in.Runtime.Online && in.Runtime.HasLocalAction("get_rate_limits"),
 	); len(quotaItems) > 0 {
 		items = append(items, quotaItems...)
 	}

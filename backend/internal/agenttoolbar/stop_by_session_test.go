@@ -131,3 +131,41 @@ func TestStopOutputBySessionUsesAgentStopPath(t *testing.T) {
 		})
 	}
 }
+
+func TestToolbarScopeFollowsBindingAndStopTarget(t *testing.T) {
+	ctx := context.Background()
+	in := selectGoldenInput("claude", selectGoldenScenario{online: true, actions: []string{"session_control"}, meta: map[string]any{"cli_binding_id": "v1"}})
+	r := &stopBySessionResolver{input: in}
+	exec := &packageTestExecutor{}
+	svc := core.NewService(r, stopBySessionRegistry{pkg: claude.New()}, &stopBySessionCache{}, stopBySessionNotifier{}, exec)
+	get := func() toolprotocol.Snapshot {
+		snap, err := svc.GetSnapshot(ctx, 7, "sess-1", 11)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	click := func(s toolprotocol.Snapshot, id, event, opt string, want bool) {
+		req := toolprotocol.ActionRequest{SessionID: "sess-1", TargetAgentID: 11, ToolbarID: s.ToolbarID, Revision: s.Revision, ItemID: id, ActionID: id, OptionID: opt, Event: event, ClientActionID: "click"}
+		ack, err := svc.HandleAction(ctx, 7, req)
+		if err != nil || ack.Accepted != want || !want && ack.Code != "toolbar_mismatch" {
+			t.Fatalf("%s %v %+v", id, err, ack)
+		}
+	}
+	first := get()
+	r.input.Binding.Meta["cli_binding_id"] = "v2"
+	click(first, "session_control", "select", "unbind", false)
+	current := get()
+	click(current, "session_control", "select", "unbind", true)
+	if len(exec.localActions) != 1 || exec.localActions[0].Params["toolbar_binding"].(map[string]any)["cli_binding_id"] != "v2" {
+		t.Fatal(exec.localActions)
+	}
+	r.input.Run = toolruntime.RunState{HasActiveRun: true, CanStop: true, RunID: "one"}
+	first = get()
+	r.input.Run.RunID = "two"
+	click(first, "stop_output", "click", "", false)
+	click(get(), "stop_output", "click", "", true)
+	if len(exec.stopRequests) != 1 || exec.stopRequests[0].RunID != "two" {
+		t.Fatal(exec.stopRequests)
+	}
+}

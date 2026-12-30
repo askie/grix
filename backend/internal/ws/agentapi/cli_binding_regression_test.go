@@ -56,7 +56,8 @@ func TestCLIRegressionIdentity(t *testing.T) {
 func TestCLIRegressionWithdrawnSelectors(t *testing.T) {
 	old := map[string]any{"model_id": "old", "currentModelId": "old", "mode_id": "old", "available_modes": []any{"old"}, "models": []any{"old"}, "effort": "high", "requires_cli_binding_id": true}
 	next := mergeToolbarMeta(old, map[string]any{"acp_commands": nil, "available_models": []any{}, "available_modes": []any{}, "effort": "", "requires_cli_binding_id": false})
-	if next["model_id"] != nil || next["currentModelId"] != nil || next["mode_id"] != nil || next["models"] != nil || next["available_modes"] != nil || next["effort"] != "" || next["requires_cli_binding_id"] != true {
+	modes, present := next["available_modes"].([]any)
+	if next["model_id"] != nil || next["currentModelId"] != nil || next["mode_id"] != nil || next["models"] != nil || !present || len(modes) != 0 || next["effort"] != "" || next["requires_cli_binding_id"] != true {
 		t.Fatal(next)
 	}
 }
@@ -145,7 +146,7 @@ func TestACPQuotaResultScope(t *testing.T) {
 	for _, sid := range []string{"same", "rebound", "unbound", "request", "missing", "native", "cwd", "empty-context"} {
 		t.Run(sid, func(t *testing.T) {
 			row := toolstore.BindingRecord{AgentID: 99, SessionID: sid, ProviderKey: "acp", BindingID: "native", Cwd: "/new", Status: "active", WorkerStatus: "busy", Meta: map[string]any{"cli_binding_id": "B", "requires_cli_binding_id": true, "context_window": map[string]any{"usedPercentage": 17}}}
-			scope := quotaScope(&row)
+			scope := bindingScope(&row)
 			pending := &pendingLocalAction{agentID: 99, sessionID: sid, kind: "get_rate_limits", quotaBinding: &scope}
 			result := map[string]any{"adapterType": "acp", "cli_binding_id": "B", "acp_session_id": "native", "cwd": "/new", "contextWindow": map[string]any{"usedPercentage": 73}, "providerQuota": map[string]any{"success": true}}
 			switch sid {
@@ -203,7 +204,7 @@ func TestACPQuotaDispatch(t *testing.T) {
 		t.Fatal("mutated caller params")
 	}
 	pending := mgr.takePendingLocalAction(req.ActionID)
-	if pending == nil || pending.quotaBinding == nil || *pending.quotaBinding != quotaScope(&row) {
+	if pending == nil || pending.quotaBinding == nil || *pending.quotaBinding != bindingScope(&row) {
 		t.Fatal("missing request scope")
 	}
 	select {
@@ -236,6 +237,31 @@ func TestPlainACPMetadataKeepsBusy(t *testing.T) {
 		row, ok, err := toolstore.LoadBinding(context.Background(), 99, brand)
 		if err != nil || !ok || row.WorkerStatus != "busy" || row.Meta["model_id"] != "chosen" || row.Meta["acp_commands"] == nil {
 			t.Fatal(brand, row, err)
+		}
+	}
+}
+
+func TestUnbindDropsCatalogAndRejectsLateAck(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	ctx := context.Background()
+	m := &Manager{}
+	for _, brand := range []string{"qwen", "codebuddy", "claude", "codex"} {
+		conn := &agentConn{agentID: 99, clientType: brand}
+		row := toolstore.BindingRecord{AgentID: 99, SessionID: brand, Cwd: "/old", BindingID: "native", Status: "active", Meta: map[string]any{"available_models": []any{"A"}}}
+		if err := toolstore.UpsertBinding(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		pending := &pendingLocalAction{kind: "session_control", referenceID: "unbind", agentID: 99, sessionID: brand, toolbarBinding: &toolbarBindingScope{cwd: "/old", native: "native"}}
+		m.persistBindingFromCard(conn, brand, "", "stopped", nil)
+		got, _, err := toolstore.LoadBinding(ctx, 99, brand)
+		if err != nil || got.Status != "unbound" || got.BindingID != "" || len(got.Meta) > 0 {
+			t.Fatal(brand, got, err)
+		}
+		m.persistBindingFromCard(conn, brand, "/new", "ready", nil)
+		m.persistToolbarBinding(conn, pending, protocol.LocalActionResultPayload{Status: "ok", Result: map[string]any{"outcome": "unbound"}})
+		got, _, err = toolstore.LoadBinding(ctx, 99, brand)
+		if err != nil || got.Cwd != "/new" || got.Status != "active" {
+			t.Fatal(brand, got, err)
 		}
 	}
 }

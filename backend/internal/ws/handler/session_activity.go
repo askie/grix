@@ -21,9 +21,9 @@ import (
 )
 
 const (
-	sessionActivityIndexTTL    = time.Hour
-	humanInputActivityTTL      = 5 * time.Second
-	humanViewingActivityTTL    = 12 * time.Second
+	sessionActivityIndexTTL = time.Hour
+	humanInputActivityTTL   = 5 * time.Second
+	humanViewingActivityTTL = 12 * time.Second
 	// Agent composing: connector renews about every 8–25s and sends
 	// ttl_ms=30–45s (queue ticks use 45s so one late tick does not drop the
 	// indicator). Keep default/min aligned with that renew window (+ a few
@@ -231,12 +231,12 @@ func SetSessionActivityFromAgentAPI(
 		return err
 	}
 
-	// Active=false composing must clear every agent_api composing entry in the
+	// Active=false clears this executor across actor identities in the
 	// session, not just the current ResolveIdentity actor key. Delegate↔direct
 	// flips leave composing under a different actor; identity-keyed clear then
 	// deletes a missing key and never broadcasts Active=false to the frontend.
 	if !payload.Active && payload.Kind == protocol.SessionActivityKindComposing {
-		return ClearAgentComposingActivityBySession(ctx, hub, payload.SessionID)
+		return ClearAgentComposingActivity(ctx, hub, payload.SessionID, agentID)
 	}
 
 	identity, err := agentmsg.ResolveIdentity(ctx, agentmsg.IdentityParams{
@@ -256,7 +256,7 @@ func SetSessionActivityFromAgentAPI(
 		if wsagentapi.IsAgentQueueIdle(ctx, ownerID, payload.SessionID, agentID) {
 			if HasAgentComposingActivity(ctx, payload.SessionID, agentID) {
 				logger.L.Infof("agent composing tick ignored: queue idle, clearing stale composing session=%s agent=%d owner=%d", payload.SessionID, agentID, ownerID)
-				return ClearAgentComposingActivityBySession(ctx, hub, payload.SessionID)
+				return ClearAgentComposingActivity(ctx, hub, payload.SessionID, agentID)
 			}
 			logger.L.Infof("agent composing tick ignored: queue idle session=%s agent=%d owner=%d", payload.SessionID, agentID, ownerID)
 			return nil
@@ -641,32 +641,44 @@ func IsSessionViewingActive(ctx context.Context, sessionID string, userID int64)
 	return ResolveSessionViewingUsers(ctx, sessionID, []int64{userID})[userID]
 }
 
-// HasAgentComposingActivity reports whether the agent is currently working in
-// the session, judged by an agent-API-sourced composing activity. It keys off
-// Source (agent_api) rather than actor identity: in delegate mode the agent's
-// composing is recorded under the human owner's identity (SenderID=ownerID),
-// while in direct mode under the agent identity. Matching by Source covers
-// both, so the toolbar reflects "agent is working" regardless of delegation.
-// agentID is kept for signature compatibility but no longer constrains lookup.
-func HasAgentComposingActivity(ctx context.Context, sessionID string, agentID int64) bool {
-	if store.RDB == nil || sessionID == "" {
+func composingFor(a protocol.SessionActivityPayload, agentID int64) bool {
+	if a.Kind != protocol.SessionActivityKindComposing || !a.Active || a.Source != protocol.SessionActivitySourceAgentAPI {
 		return false
+	}
+	if agentID == 0 {
+		return true
+	}
+	// The speaker may be a delegated human. Only legacy direct-mode records
+	// without an executor can safely fall back to the speaker.
+	if a.ExecutorID > 0 {
+		return a.ExecutorID == agentID
+	}
+	return a.ActorType == protocol.SessionActivityActorTypeAgent && a.ActorID == agentID
+}
+
+func AgentComposingActivity(ctx context.Context, sessionID string, agentID int64) (protocol.SessionActivityPayload, bool) {
+	var latest protocol.SessionActivityPayload
+	if store.RDB == nil || sessionID == "" || agentID <= 0 {
+		return latest, false
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	activities, err := ListSessionActivities(ctx, sessionID)
 	if err != nil {
-		return false
+		return latest, false
 	}
 	for _, a := range activities {
-		if a.Kind == protocol.SessionActivityKindComposing &&
-			a.Active &&
-			a.Source == protocol.SessionActivitySourceAgentAPI {
-			return true
+		if composingFor(a, agentID) && a.UpdatedAt >= latest.UpdatedAt {
+			latest = a
 		}
 	}
-	return false
+	return latest, latest.Active
+}
+
+func HasAgentComposingActivity(ctx context.Context, sessionID string, agentID int64) bool {
+	_, ok := AgentComposingActivity(ctx, sessionID, agentID)
+	return ok
 }
 
 // ClearAgentComposingActivityBySession removes every active agent-API sourced
@@ -675,6 +687,26 @@ func HasAgentComposingActivity(ctx context.Context, sessionID string, agentID in
 // id). It broadcasts the inactive activity to the session so frontends stop
 // showing the composing indicator immediately.
 func ClearAgentComposingActivityBySession(ctx context.Context, hub HubInterface, sessionID string) error {
+	return clearAgentComposing(ctx, hub, sessionID, 0)
+}
+
+func ClearAgentComposingActivity(ctx context.Context, hub HubInterface, sessionID string, agentID int64) error {
+	if agentID <= 0 {
+		return nil
+	}
+	return clearAgentComposing(ctx, hub, sessionID, agentID)
+}
+
+// A delegated speaker key can be reassigned after ListSessionActivities.
+// Never delete or broadcast an inactive signal for the replacement.
+var clearObservedComposing = redis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call("DEL", KEYS[1])
+redis.call("ZREM", KEYS[2], KEYS[1])
+return 1
+`)
+
+func clearAgentComposing(ctx context.Context, hub HubInterface, sessionID string, agentID int64) error {
 	if store.RDB == nil || sessionID == "" {
 		return nil
 	}
@@ -688,13 +720,27 @@ func ClearAgentComposingActivityBySession(ctx context.Context, hub HubInterface,
 	var lastErr error
 	cleared := 0
 	for _, a := range activities {
-		if a.Kind != protocol.SessionActivityKindComposing || !a.Active || a.Source != protocol.SessionActivitySourceAgentAPI {
+		if !composingFor(a, agentID) {
 			continue
 		}
-		if err := ClearSessionActivity(ctx, hub, a); err != nil {
+		raw, err := json.Marshal(a)
+		if err != nil {
 			lastErr = err
 			continue
 		}
+		key := sessionActivityKey(sessionID, a.ActorType, a.ActorID, a.Kind)
+		deleted, err := clearObservedComposing.Run(ctx, store.RDB, []string{key, sessionActivityIndexKey(sessionID)}, raw).Int()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if deleted == 0 {
+			continue
+		}
+		a.Active = false
+		a.UpdatedAt = time.Now().UnixMilli()
+		a.ExpiresAt = 0
+		broadcastSessionActivity(hub, ctx, a)
 		cleared++
 	}
 	if cleared > 0 {

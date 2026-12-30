@@ -195,6 +195,8 @@ func handleSessionControl(in core.ActionInput) (toolprotocol.ActionResult, error
 		verb, in.BuildInput.Agent.AgentID, in.BuildInput.Session.SessionID, in.BuildInput.OwnerID)
 
 	switch verb {
+	case "usage":
+		return handleGetSessionUsage(in)
 	case "status", "stop", "unbind":
 	default:
 		log.Printf("[deveco:session_control] REJECT invalid verb=%q", verb)

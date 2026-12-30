@@ -325,21 +325,6 @@
       "placeholder": "选择审批模式",
       "options": [
         {
-          "option_id": "default",
-          "label": "默认（需确认）",
-          "disabled": false
-        },
-        {
-          "option_id": "autoEdit",
-          "label": "自动编辑",
-          "disabled": false
-        },
-        {
-          "option_id": "yolo",
-          "label": "全自动",
-          "disabled": false
-        },
-        {
           "option_id": "plan",
           "label": "只读计划",
           "disabled": false

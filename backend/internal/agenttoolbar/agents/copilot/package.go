@@ -99,7 +99,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	pq := shared.ParseProviderQuota(in.Binding.Meta)
 	if quotaItems := shared.BuildProviderQuotaItems(
 		pq,
-		pq != nil && in.Runtime.HasLocalAction("get_rate_limits"),
+		pq != nil && in.Runtime.Online && in.Runtime.HasLocalAction("get_rate_limits"),
 	); len(quotaItems) > 0 {
 		items = append(items, quotaItems...)
 	}
@@ -114,8 +114,11 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 	modeSelect.StaticTooltip = true
 	modeSelect.Value = currentModeID
 	modeSelect.Badge = shared.OptionLabel(currentModeID, copilotModeOptions)
-	modeSelect.Options = copilotModeOptions
-	items = append(items, shared.BuildSelect(in, modelSelect), shared.BuildSelect(in, modeSelect))
+	modeSelect.Options = shared.LiveModes(in.Binding.Meta, copilotModeOptions)
+	items = append(items, shared.BuildSelect(in, modelSelect))
+	if len(modeSelect.Options) > 0 {
+		items = append(items, shared.BuildSelect(in, modeSelect))
+	}
 
 	if len(in.Runtime.Skills) > 0 {
 		items = append(items, shared.BuildSkillsItem(in.Runtime.Skills))

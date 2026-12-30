@@ -28,17 +28,18 @@ import (
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
 
-type acpQuotaScope struct {
+type toolbarBindingScope struct {
 	generation, native, cwd string
 }
 
-func quotaScope(row *toolstore.BindingRecord) acpQuotaScope {
-	return acpQuotaScope{toolbarMetaString(row.Meta, "cli_binding_id"), row.BindingID, row.Cwd}
+func bindingScope(row *toolstore.BindingRecord) toolbarBindingScope {
+	return toolbarBindingScope{toolbarMetaString(row.Meta, "cli_binding_id"), row.BindingID, row.Cwd}
 }
 
 // pendingLocalAction tracks a local_action sent to a plugin, waiting for result.
 type pendingLocalAction struct {
-	quotaBinding         *acpQuotaScope
+	toolbarBinding       *toolbarBindingScope
+	quotaBinding         *toolbarBindingScope
 	actionID             string
 	kind                 string
 	agentID              int64
@@ -261,7 +262,8 @@ func (m *Manager) handlePendingLocalActionResult(conn *agentConn, pending *pendi
 				)
 			}
 		}
-	case "get_context":
+	case "get_context", "set_thinking", "dsh_list_skills", "dsh_enable_skill", "dsh_disable_skill",
+		"dsh_list_plugins", "dsh_refresh_plugins", "dsh_enable_plugin", "dsh_disable_plugin":
 		m.persistToolbarBinding(conn, pending, payload)
 	case "file_list":
 		m.handleFileListPendingResult(pending, payload)
@@ -1634,7 +1636,9 @@ func compactReplyText(text string, limit int) string {
 
 func isToolbarStateRefreshAction(kind string) bool {
 	switch strings.TrimSpace(kind) {
-	case "session_control", "set_model", "set_mode", "set_provider", "set_preset", "set_reasoning_effort", "set_service_tier", "set_sandbox_mode", "set_profile", "create_profile", "get_context", "get_session_usage", "get_rate_limits":
+	case "session_control", "set_model", "set_mode", "set_provider", "set_preset", "set_reasoning_effort", "set_service_tier", "set_sandbox_mode", "set_profile", "create_profile", "get_context", "get_session_usage", "get_rate_limits",
+		"set_thinking", "dsh_list_skills", "dsh_enable_skill", "dsh_disable_skill",
+		"dsh_list_plugins", "dsh_refresh_plugins", "dsh_enable_plugin", "dsh_disable_plugin":
 		return true
 	default:
 		return false
@@ -2171,13 +2175,16 @@ func (m *Manager) DispatchToolbarLocalAction(req ToolbarLocalActionRequest) bool
 		displayLabel: strings.TrimSpace(req.DisplayLabel),
 		timeoutMs:    req.TimeoutMs,
 	}
+	if scope, ok := req.Params["toolbar_binding"].(map[string]any); ok {
+		pending.toolbarBinding = &toolbarBindingScope{generation: resultString(scope, "cli_binding_id"), cwd: resultString(scope, "cwd"), native: resultString(scope, "native_id")}
+	}
 	if pending.kind == "get_rate_limits" {
 		row, found, err := toolstore.LoadBinding(context.Background(), req.AgentID, pending.sessionID)
 		if err != nil {
 			return false
 		}
 		if found && row.ProviderKey == "acp" {
-			scope := quotaScope(&row)
+			scope := bindingScope(&row)
 			pending.quotaBinding = &scope
 			if scope.generation != "" {
 				if scope.cwd == "" || scope.native == "" {
@@ -2298,6 +2305,10 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	} else if availablePresets, ok := binding["available_presets"]; ok {
 		meta["available_presets"] = availablePresets
 	}
+	copyToolbarProjectionValue(meta, result, sessionContext, "dsh_skills", "dshSkills")
+	copyToolbarProjectionValue(meta, sessionContext, result, "thinking_mode", "thinkingMode")
+	copyToolbarProjectionValue(meta, sessionContext, result, "applied_thinking_mode", "appliedThinkingMode")
+	copyToolbarProjectionValue(meta, result, sessionContext, "available_modes", "availableModes")
 	if plugins, ok := result["dsh_plugins"]; ok {
 		meta["dsh_plugins"] = plugins
 	} else if plugins, ok := sessionContext["dsh_plugins"]; ok {
@@ -2394,9 +2405,6 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	// ACP and profile snapshots explicitly clear both aliases when the new model
 	// doesn't expose a level, including on a one-shot argv selection.
 	if _, ok := model.LookupCLIProfile(conn.clientType); ok || result["acp_commands"] != nil || model.HasDiskACPHistory(conn.clientType) {
-		if modes, present := result["available_modes"]; present {
-			meta["available_modes"] = modes
-		}
 		if effort, present := result["reasoning_effort"]; present {
 			meta["reasoning_effort"] = effort
 			meta["effort"] = effort
@@ -2454,6 +2462,19 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 		return
 	}
 	applied := projectBinding(conn, pending.sessionID, func(record *toolstore.BindingRecord) bool {
+		if pending.toolbarBinding != nil && *pending.toolbarBinding != bindingScope(record) {
+			return false
+		}
+		if _, manual := model.LookupCLIProfile(conn.clientType); !manual && !isHermesConn(conn) {
+			outcome := resultString(result, "outcome")
+			if outcome == "unbound" {
+				record.Retire("")
+				return true
+			}
+			if record.Status == "unbound" && (outcome != "opened" || resultString(binding, "cwd") == "") {
+				return false
+			}
+		}
 		if p, ok := model.LookupCLIProfile(conn.clientType); ok {
 			outcome := resultString(result, "outcome")
 			opening := outcome == "opened" && resultString(binding, "cwd") != ""
@@ -2542,12 +2563,12 @@ func (m *Manager) persistRateLimitsResult(pending *pendingLocalAction, payload p
 	}
 	// Never upsert an unlocked snapshot over a concurrent unbind or worker
 	// update. Versioned ACP replies must prove the exact native session too.
-	received := acpQuotaScope{resultString(result, "cli_binding_id"), resultString(result, "acp_session_id"), resultString(result, "cwd")}
+	received := toolbarBindingScope{resultString(result, "cli_binding_id"), resultString(result, "acp_session_id"), resultString(result, "cwd")}
 	_, err := toolstore.ChangeBinding(context.Background(), pending.agentID, pending.sessionID, true, func(row *toolstore.BindingRecord) bool {
 		if row.Status == "deleted" || row.Status == "unbound" {
 			return false
 		}
-		current := quotaScope(row)
+		current := bindingScope(row)
 		if pending.quotaBinding != nil && (row.ProviderKey != "acp" || current != *pending.quotaBinding) {
 			return false
 		}
@@ -2629,6 +2650,12 @@ func (m *Manager) persistGeminiToolbarSelection(pending *pendingLocalAction, pay
 		return
 	}
 
+	if pending.toolbarBinding != nil {
+		row, found, err := toolstore.LoadBinding(context.Background(), pending.agentID, pending.sessionID)
+		if err != nil || !found || bindingScope(&row) != *pending.toolbarBinding {
+			return
+		}
+	}
 	snapshot, _, err := geminisession.Load(context.Background(), pending.agentID, pending.sessionID)
 	if err != nil {
 		logger.L.Warnf("load gemini toolbar selection failed agent=%d session=%s err=%v", pending.agentID, pending.sessionID, err)
