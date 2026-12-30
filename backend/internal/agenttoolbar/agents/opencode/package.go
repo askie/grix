@@ -114,7 +114,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 		items = append(items, shared.BuildSelect(in, modelSelect))
 	}
 
-	if effortSelect, ok := openCodeEffortSelect(in); ok {
+	if effortSelect, ok := EffortSelect(in); ok {
 		items = append(items, shared.BuildSelect(in, effortSelect))
 	}
 
@@ -174,7 +174,7 @@ func (p *Package) HandleAction(_ context.Context, in core.ActionInput) (toolprot
 	case "select_model":
 		return handleSelectModel(in)
 	case "select_reasoning_effort":
-		return handleSelectReasoningEffort(in)
+		return HandleSelectReasoningEffort(in)
 	case "select_mode":
 		return handleSelectMode(in)
 	default:
@@ -468,7 +468,8 @@ func handleSelectMode(in core.ActionInput) (toolprotocol.ActionResult, error) {
 	}, 15_000, "已切换运行模式")
 }
 
-func handleSelectReasoningEffort(in core.ActionInput) (toolprotocol.ActionResult, error) {
+// HandleSelectReasoningEffort validates the current menu before dispatch.
+func HandleSelectReasoningEffort(in core.ActionInput) (toolprotocol.ActionResult, error) {
 	effort := strings.TrimSpace(in.Request.OptionID)
 	if effort == "" {
 		return toolprotocol.ActionResult{
@@ -477,7 +478,7 @@ func handleSelectReasoningEffort(in core.ActionInput) (toolprotocol.ActionResult
 			Message: "未选择推理力度",
 		}, nil
 	}
-	effortSelect, ok := openCodeEffortSelect(in.BuildInput)
+	effortSelect, ok := EffortSelect(in.BuildInput)
 	if !ok || shared.BuildSelect(in.BuildInput, effortSelect).Disabled {
 		message := shared.BuildSelect(in.BuildInput, effortSelect).Tooltip
 		if !ok {
@@ -511,16 +512,23 @@ func handleSelectReasoningEffort(in core.ActionInput) (toolprotocol.ActionResult
 	}, 15_000, "已提交推理力度切换请求")
 }
 
-func openCodeEffortSelect(in core.BuildInput) (shared.SelectSpec, bool) {
+// EffortSelect uses model-specific variants shared by OpenCode and DevEco.
+func EffortSelect(in core.BuildInput) (shared.SelectSpec, bool) {
 	options := buildOpenCodeEffortOptions(in.Binding.Meta)
 	current := shared.MetaString(in.Binding.Meta, "reasoning_effort")
 	if current == "" {
 		current = shared.MetaString(in.Binding.Meta, "effort")
 	}
+	agent := "OpenCode"
+	if in.Agent.ClientType == model.AgentClientTypeDeveco {
+		agent = "DevEco Code"
+	}
 	label := "推理力度"
+	selected := ""
 	for _, option := range options {
 		if option.OptionID == current {
 			label = option.Label
+			selected = current
 			break
 		}
 	}
@@ -530,7 +538,7 @@ func openCodeEffortSelect(in core.BuildInput) (shared.SelectSpec, bool) {
 		ActionID:            "select_reasoning_effort",
 		Icon:                "spark",
 		Placeholder:         "推理力度",
-		Agent:               "OpenCode",
+		Agent:               agent,
 		Noun:                "推理力度",
 		LocalAction:         "set_reasoning_effort",
 		WaitForOptions:      true,
@@ -538,7 +546,7 @@ func openCodeEffortSelect(in core.BuildInput) (shared.SelectSpec, bool) {
 		UndeclaredTooltip:   "当前插件未声明 set_reasoning_effort，请升级并重启 grix-connector",
 		EmptyOptionsTooltip: "当前模型不支持调整推理力度",
 		Label:               label,
-		Value:               current,
+		Value:               selected,
 		Badge:               label,
 		Options:             options,
 	}, len(options) > 0

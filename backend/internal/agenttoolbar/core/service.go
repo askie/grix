@@ -428,10 +428,44 @@ func normalizeSnapshot(snapshot toolprotocol.Snapshot, buildInput BuildInput, pk
 	}
 	// "Grix中转"两态开关：平台管理能力，core 统一注入（本地化之前，文案进 i18n 字典）。
 	snapshot = appendGatewayRelayToggle(snapshot, buildInput)
+	applyAcpCommandMenu(&snapshot, buildInput.Binding.Meta["acp_commands"])
 	snapshot = localizeSnapshot(snapshot, buildInput.Language, buildInput.LanguageFull)
 	// 自定义命令在 i18n 之后合并：说明文字是用户自己写的，不参与任何翻译改写。
 	snapshot = ApplyCustomSlashCommands(snapshot, buildInput.CustomSlashCommands)
 	return snapshot
+}
+
+// Intersect the built-in catalog with the current session before merging
+// user commands. Status and stop run locally even with an empty native menu.
+func applyAcpCommandMenu(snapshot *toolprotocol.Snapshot, raw any) {
+	allowed := map[string]bool{"/status": true, "/stop": true}
+	switch rows := raw.(type) {
+	case []any:
+		for _, row := range rows {
+			if name, ok := row.(string); ok {
+				allowed["/"+name] = true
+			}
+		}
+	case []string:
+		for _, name := range rows {
+			allowed["/"+name] = true
+		}
+	default:
+		return
+	}
+	for i := range snapshot.Items {
+		item := &snapshot.Items[i]
+		if item.ItemID != slashCommandsItemID {
+			continue
+		}
+		commands := make([]toolprotocol.CommandItem, 0, len(item.Commands))
+		for _, cmd := range item.Commands {
+			if allowed[cmd.Name] {
+				commands = append(commands, cmd)
+			}
+		}
+		item.Commands = commands
+	}
 }
 
 // slashCommandsItemID 是斜杠命令面板的工具栏项 ID（见 agents/shared.BuildSlashCommandsItem）。

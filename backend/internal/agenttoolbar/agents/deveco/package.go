@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/askie/grix/backend/internal/agenttoolbar/agents/opencode"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/shared"
 	"github.com/askie/grix/backend/internal/agenttoolbar/core"
 	toolprotocol "github.com/askie/grix/backend/internal/agenttoolbar/protocol"
@@ -125,6 +126,10 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 		items = append(items, shared.BuildSelect(in, modelSelect))
 	}
 
+	if effort, ok := opencode.EffortSelect(in); ok {
+		items = append(items, shared.BuildSelect(in, effort))
+	}
+
 	if len(modeOptions) > 0 {
 		modeSelect := shared.ModeSelect("DevEco Code")
 		modeSelect.Noun = "运行模式"
@@ -171,6 +176,8 @@ func (p *Package) HandleAction(_ context.Context, in core.ActionInput) (toolprot
 		return handleGetRateLimits(in)
 	case "select_model":
 		return handleSelectModel(in)
+	case "select_reasoning_effort":
+		return opencode.HandleSelectReasoningEffort(in)
 	case "select_mode":
 		return handleSelectMode(in)
 	default:

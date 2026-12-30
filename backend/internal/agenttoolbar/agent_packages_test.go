@@ -2359,3 +2359,36 @@ func TestClaudePackageBuild_ModelScopedRateLimits(t *testing.T) {
 		}
 	})
 }
+
+func TestDevEcoEffortTracksModelOptions(t *testing.T) {
+	in := openCodeReasoningBuildInput([]string{"set_reasoning_effort"})
+	in.Agent.ClientType = model.AgentClientTypeDeveco
+	pkg := deveco.New()
+	exec := &packageTestExecutor{}
+	for _, tc := range []struct {
+		options  []string
+		want     string
+		accepted bool
+	}{
+		{[]string{"low", "high"}, "high", true},
+		{[]string{"low"}, "", false},
+		{nil, "", false},
+	} {
+		in.Binding.Meta["available_efforts"] = tc.options
+		snap, err := pkg.Build(context.Background(), in)
+		item, found := snap.FindItem("select_reasoning_effort")
+		if err != nil || found != (len(tc.options) > 0) || (found && (item.Disabled || item.Value != tc.want)) {
+			t.Fatalf("item=%+v err=%v", item, err)
+		}
+		result, err := pkg.HandleAction(context.Background(), core.ActionInput{
+			BuildInput: in, Executor: exec,
+			Request: toolprotocol.ActionRequest{ActionID: "select_reasoning_effort", OptionID: "high"},
+		})
+		if err != nil || (result.Outcome == toolprotocol.ActionOutcomeAcceptedWithImmediateRefresh) != tc.accepted {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+	}
+	if len(exec.localActions) != 1 || exec.localActions[0].Params["reasoning_effort"] != "high" {
+		t.Fatalf("requests=%+v", exec.localActions)
+	}
+}

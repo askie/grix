@@ -1103,7 +1103,11 @@ func buildGeminiToolbarSelectionResultReply(pending *pendingLocalAction, payload
 	switch strings.TrimSpace(payload.Status) {
 	case "ok":
 		cardPayload["status"] = "success"
-		cardPayload["summary"] = tooli18n.Tf(lang, "gemini_switched", localizedType, targetLabel)
+		if toolbarSelectionPending(payload) {
+			cardPayload["summary"] = tooli18n.Tf(lang, "cli_setting_saved", localizedType, targetLabel)
+		} else {
+			cardPayload["summary"] = tooli18n.Tf(lang, "gemini_switched", localizedType, targetLabel)
+		}
 	case "failed":
 		cardPayload["status"] = "error"
 		cardPayload["summary"] = tooli18n.Tf(lang, "gemini_switch_failed", localizedType)
@@ -1147,6 +1151,14 @@ func buildGeminiToolbarSelectionTimeoutReply(pending *pendingLocalAction) pendin
 	})
 }
 
+func toolbarSelectionPending(payload protocol.LocalActionResultPayload) bool {
+	switch resultString(localActionResultObject(payload.Result), "outcome") {
+	case "cli_model_set_pending", "cli_effort_set_pending", "model_set_pending", "mode_set_pending":
+		return true
+	}
+	return false
+}
+
 func buildToolbarSelectionResultReply(pending *pendingLocalAction, payload protocol.LocalActionResultPayload) pendingLocalActionReply {
 	if pending == nil {
 		return pendingLocalActionReply{}
@@ -1181,8 +1193,7 @@ func buildToolbarSelectionResultReply(pending *pendingLocalAction, payload proto
 	switch strings.TrimSpace(payload.Status) {
 	case "ok":
 		cardPayload["status"] = "success"
-		outcome := resultString(localActionResultObject(payload.Result), "outcome")
-		if outcome == "cli_model_set_pending" || outcome == "cli_effort_set_pending" {
+		if toolbarSelectionPending(payload) {
 			cardPayload["summary"] = tooli18n.Tf(lang, "cli_setting_saved", localizedType, targetLabel)
 		} else if targetLabel != "" {
 			cardPayload["summary"] = tooli18n.Tf(lang, "switched", localizedType, targetLabel)

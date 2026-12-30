@@ -33,6 +33,8 @@ const defaultServiceTierID = "default"
 // 注意：往这里加键的同时，要确认该键在两条路径的 meta 构造处都不会被 != nil 之类的
 // 守卫提前滤掉——被滤掉的话这份名单对那条路径就是空话（见 local_action_handler.go）。
 var toolbarMetaNullableKeys = map[string]struct{}{
+	// Empty means the native session withdrew all commands. Null means no menu was advertised.
+	"acp_commands":                {},
 	"service_tier":                {},
 	"available_service_tiers":     {},
 	"available_efforts":           {},
