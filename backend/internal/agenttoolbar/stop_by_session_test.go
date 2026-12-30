@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/claude"
+	"github.com/askie/grix/backend/internal/agenttoolbar/agents/codex"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/hermes"
 	"github.com/askie/grix/backend/internal/agenttoolbar/core"
+	"github.com/askie/grix/backend/internal/agenttoolbar/notifier"
 	toolprotocol "github.com/askie/grix/backend/internal/agenttoolbar/protocol"
 	toolruntime "github.com/askie/grix/backend/internal/agenttoolbar/runtime"
 	"github.com/askie/grix/backend/internal/model"
@@ -165,6 +167,53 @@ func TestToolbarScopeFollowsBindingAndStopTarget(t *testing.T) {
 	r.input.Run.RunID = "two"
 	click(first, "stop_output", "click", "", false)
 	click(get(), "stop_output", "click", "", true)
+	if len(exec.stopRequests) != 1 || exec.stopRequests[0].RunID != "two" {
+		t.Fatal(exec.stopRequests)
+	}
+}
+
+func TestLegacyCodexQueueDialogKeepsScope(t *testing.T) {
+	ctx := context.Background()
+	in := selectGoldenInput("codex", selectGoldenScenario{online: true, actions: []string{"session_control"}})
+	in.Binding.Cwd = "/work"
+	in.Run = toolruntime.RunState{HasActiveRun: true, CanStop: true, RunID: "one"}
+	r := &stopBySessionResolver{input: in}
+	exec := &packageTestExecutor{}
+	svc := core.NewService(r, stopBySessionRegistry{pkg: codex.New()}, &stopBySessionCache{}, stopBySessionNotifier{}, exec)
+	get := func(action string) toolprotocol.ActionRequest {
+		snap, err := svc.GetSnapshot(ctx, 7, "sess-1", 11)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := notifier.ToWireSnapshot(snap)
+		if wire.ToolbarID != "agent-toolbar:codex:v1" {
+			t.Fatal(wire.ToolbarID)
+		}
+		for _, item := range wire.Items {
+			if item.ActionID == action {
+				return toolprotocol.ActionRequest{SessionID: "sess-1", TargetAgentID: 11, ToolbarID: wire.ToolbarID, Revision: snap.Revision, ItemID: item.ItemID, ActionID: action, Event: "click", ClientActionID: action}
+			}
+		}
+		t.Fatalf("missing %s", action)
+		return toolprotocol.ActionRequest{}
+	}
+	check := func(req toolprotocol.ActionRequest, ok bool) {
+		ack, err := svc.HandleAction(ctx, 7, req)
+		if err != nil || ack.Accepted != ok || !ok && ack.Code != "toolbar_mismatch" {
+			t.Fatalf("%+v %+v %v", req, ack, err)
+		}
+	}
+	stale := get("stop_output")
+	r.input.Run.RunID = "two"
+	check(stale, false)
+	bare := get("stop_output")
+	bare.ItemID = "stop_output"
+	check(bare, false)
+	unbind := get("session_control")
+	unbind.Event, unbind.OptionID = "select", "unbind"
+	r.input.Binding.Cwd = "/other"
+	check(unbind, false)
+	check(get("stop_output"), true)
 	if len(exec.stopRequests) != 1 || exec.stopRequests[0].RunID != "two" {
 		t.Fatal(exec.stopRequests)
 	}

@@ -444,7 +444,9 @@ class _AgentSessionListState extends State<AgentSessionList> {
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString();
-      if (msg.contains('binding_pending') || msg.contains('timeout')) {
+      if (msg.contains('connector_upgrade_required')) {
+        _showSnack('remote_install_upgrade_connector'.tr);
+      } else if (msg.contains('binding_pending') || msg.contains('timeout')) {
         _showSnack('session_list_binding_pending'.tr);
       } else {
         _showSnack(userFacingError(e, fallback: 'session_list_bind_failed'.tr));

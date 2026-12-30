@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -315,15 +316,16 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	m.bindServeConn(wsConn, conn)
 
 	authAck := AuthAckPayload{
-		Code:         0,
-		Msg:          "ok",
-		AgentID:      conn.agentID,
-		OwnerID:      conn.ownerID,
-		Protocol:     protocol.AgentAPIProtocolVersion,
-		HeartbeatSec: int(m.heartbeat.Seconds()),
-		AgentName:    agentProfile.AgentName,
-		Introduction: agentProfile.Introduction,
-		SystemPrompt: agentProfile.SystemPrompt,
+		BindingSyncV1: conn.isPrimary && acceptsNativeReplacement(conn.clientType, conn.clientType),
+		Code:          0,
+		Msg:           "ok",
+		AgentID:       conn.agentID,
+		OwnerID:       conn.ownerID,
+		Protocol:      protocol.AgentAPIProtocolVersion,
+		HeartbeatSec:  int(m.heartbeat.Seconds()),
+		AgentName:     agentProfile.AgentName,
+		Introduction:  agentProfile.Introduction,
+		SystemPrompt:  agentProfile.SystemPrompt,
 	}
 	if adapterResult != nil && authPayload.ContractVersion > 0 {
 		ext := agentadapter.FormatAuthAckExt(adapterResult, agentadapter.AgentClientMeta{
@@ -335,6 +337,12 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		authAck.SupportedCapabilities = ext["supported_capabilities"].([]string)
 		authAck.DegradedCapabilities = ext["degraded_capabilities"].([]string)
 		authAck.UnsupportedCapabilities = ext["unsupported_capabilities"].([]string)
+	}
+	if model.HasDiskACPHistory(conn.clientType) && hasDeclaredName(normalizedCapabilities, acpHistoryCapability) {
+		authAck.UnsupportedCapabilities = slices.DeleteFunc(authAck.UnsupportedCapabilities, func(c string) bool { return c == acpHistoryCapability })
+		if !hasDeclaredName(authAck.SupportedCapabilities, acpHistoryCapability) {
+			authAck.SupportedCapabilities = append(authAck.SupportedCapabilities, acpHistoryCapability)
+		}
 	}
 	if hasDeclaredName(normalizedCapabilities, terminalCommitCapability) &&
 		!hasDeclaredName(authAck.SupportedCapabilities, terminalCommitCapability) {

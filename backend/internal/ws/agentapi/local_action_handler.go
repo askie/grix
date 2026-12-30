@@ -2064,7 +2064,13 @@ func (m *Manager) localConnIsAuthoritativeForOwner(agentID, ownerID int64) bool 
 // node owning the connection. Imports have their own reservation protocol.
 func prepareACPReopen(conn *agentConn, action *protocol.LocalActionPayload) error {
 	if action.ActionType != "session_control" || !model.HasDiskACPHistory(conn.clientType) ||
-		resultString(action.Params, "verb") != "open" || resultString(action.Params, "agent_session_id") != "" {
+		resultString(action.Params, "verb") != "open" {
+		return nil
+	}
+	if resultString(action.Params, "agent_session_id") != "" {
+		if !hasDeclaredName(conn.capabilities, acpHistoryCapability) {
+			return errors.New("connector_upgrade_required")
+		}
 		return nil
 	}
 	action.Params = maps.Clone(action.Params)

@@ -940,8 +940,8 @@ func TestHandleLocalActionResult_CodexGetContextRefreshesToolbarSnapshot(t *test
 	if err := json.Unmarshal(raw, &payloadMap); err != nil {
 		t.Fatalf("decode fanout payload: %v", err)
 	}
-	if got, _ := payloadMap["toolbar_id"].(string); !strings.HasPrefix(got, "agent-toolbar:codex:v1:b.") {
-		t.Fatalf("toolbar_id=%v want scoped Codex toolbar", got)
+	if got, _ := payloadMap["toolbar_id"].(string); got != "agent-toolbar:codex:v1" {
+		t.Fatalf("toolbar_id=%v want legacy Codex toolbar ID", got)
 	}
 	rawItems, _ := payloadMap["items"].([]any)
 	if len(rawItems) == 0 {
@@ -950,7 +950,7 @@ func TestHandleLocalActionResult_CodexGetContextRefreshesToolbarSnapshot(t *test
 	var modelItem map[string]any
 	for _, rawItem := range rawItems {
 		item, _ := rawItem.(map[string]any)
-		if item["item_id"] == "select_model" {
+		if id, _ := item["item_id"].(string); strings.HasPrefix(id, "select_model~:b.") && item["action_id"] == "select_model" {
 			modelItem = item
 			break
 		}

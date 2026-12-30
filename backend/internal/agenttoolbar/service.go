@@ -155,7 +155,7 @@ func ToWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnaps
 func ToWireActionAck(ack core.ActionAck) wsprotocol.AgentToolbarActionAckPayload {
 	return wsprotocol.AgentToolbarActionAckPayload{
 		SessionID:       ack.SessionID,
-		ToolbarID:       ack.ToolbarID,
+		ToolbarID:       toolprotocol.WireToolbarID(ack.ToolbarID),
 		ClientActionID:  ack.ClientActionID,
 		Accepted:        ack.Accepted,
 		Duplicate:       ack.Duplicate,

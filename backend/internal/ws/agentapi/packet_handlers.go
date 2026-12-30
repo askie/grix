@@ -1832,6 +1832,10 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 	if conn == nil || conn.agentID <= 0 || sessionID == "" {
 		return false
 	}
+	outcome := toolbarMetaString(meta, "outcome")
+	if outcome == "binding_restored" || outcome == "binding_recreated" && toolbarMetaString(meta, "cli_binding_id") == "" && acceptsNativeReplacement(conn.clientType, conn.clientType) {
+		return m.syncBinding(conn, sessionID, cwd, workerStatus, meta, metadataOnly)
+	}
 	if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(meta, "cli_binding_id") != "" {
 		if metadataOnly {
 			workerStatus = ""

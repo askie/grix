@@ -68,6 +68,15 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
 	plainACP := payload.AgentSessionID == "" && model.IsLegacyACPClient(agent.AgentClientType)
 	acpImport := model.HasDiskACPHistory(agent.AgentClientType) && payload.AgentSessionID != ""
+	if acpImport {
+		online, supported := mgr.ACPHistorySupport(payload.AgentID, userID, agent.AgentClientType)
+		if !online {
+			return bindError("agent_offline", errors.New("agent offline"))
+		}
+		if !supported {
+			return bindError("connector_upgrade_required", errors.New("Upgrade the connector to import ACP history"))
+		}
+	}
 	var sessionID string
 	staleImport := false
 	isNew := false

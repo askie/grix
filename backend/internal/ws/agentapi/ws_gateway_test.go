@@ -694,7 +694,7 @@ func TestServeWS_GeminiAuthAckMatchesDeclaredCapabilities(t *testing.T) {
 			"host_version":     "0.1.0",
 			"protocol_version": agentAPIProtocolVersion,
 			"adapter_hint":     gemini.AdapterID,
-			"capabilities":     []string{"stream_chunk", "local_action_v1"},
+			"capabilities":     []string{"stream_chunk", "local_action_v1", "acp_history_v1"},
 			"local_actions":    []string{"exec_approve", "exec_reject"},
 		}),
 	})
@@ -725,10 +725,16 @@ func TestServeWS_GeminiAuthAckMatchesDeclaredCapabilities(t *testing.T) {
 	if payload.Code != 0 {
 		t.Fatalf("expected auth success, got code=%d msg=%s", payload.Code, payload.Msg)
 	}
+	if !payload.BindingSyncV1 {
+		t.Fatal("missing authenticated binding sync support")
+	}
+	if _, ok := mgr.ACPHistorySupport(agentID, agent.OwnerID, model.AgentClientTypeGemini); !ok {
+		t.Fatal("capability unavailable after auth")
+	}
 	if payload.AdapterID != gemini.AdapterID {
 		t.Fatalf("adapter_id=%q want=%q", payload.AdapterID, gemini.AdapterID)
 	}
-	if got, want := payload.SupportedCapabilities, []string{"stream_chunk", "local_action_v1"}; !equalStringSlices(got, want) {
+	if got, want := payload.SupportedCapabilities, []string{"stream_chunk", "local_action_v1", "acp_history_v1"}; !equalStringSlices(got, want) {
 		t.Fatalf("supported_capabilities=%v want=%v", got, want)
 	}
 	if got := payload.DegradedCapabilities; len(got) != 0 {

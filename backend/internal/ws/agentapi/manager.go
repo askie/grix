@@ -108,6 +108,7 @@ type AuthPayload struct {
 }
 
 type AuthAckPayload struct {
+	BindingSyncV1           bool     `json:"binding_sync_v1,omitempty"`
 	Code                    int      `json:"code"`
 	Msg                     string   `json:"msg"`
 	AgentID                 int64    `json:"agent_id,string,omitempty"`

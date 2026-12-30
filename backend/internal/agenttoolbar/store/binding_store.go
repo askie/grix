@@ -344,3 +344,23 @@ func resumeCLIImport(tx *gorm.DB, r BindingRecord, previous string) error {
 	}
 	return tx.Model(&state).Updates(map[string]any{"cursor": cursor, "status": model.AgentSessionSyncStatusQueued, "last_error": "", "sync_run_id": ""}).Error
 }
+
+// FailedACPImports returns the small set of reservations that may need an
+// explicit retry. The connector can still list them as locally bound.
+func FailedACPImports(ctx context.Context, agentID int64) (map[string]BindingRecord, error) {
+	if appstore.DB == nil || agentID <= 0 {
+		return nil, nil
+	}
+	var rows []model.AgentSessionBinding
+	if err := appstore.DB.WithContext(ctx).Where("agent_id = ? AND provider_key = ? AND status = ?", agentID, "acp", "failed").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]BindingRecord, len(rows))
+	for _, row := range rows {
+		b := bindingRecordFromModel(row)
+		if b.BindingID != "" && b.Cwd != "" && b.Meta["requires_cli_binding_id"] == true && b.Meta["cli_binding_id"] == nil && b.Meta["agent_session_id"] == b.BindingID {
+			out[b.SessionID] = b
+		}
+	}
+	return out, nil
+}

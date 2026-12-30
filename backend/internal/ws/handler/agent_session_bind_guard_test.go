@@ -3,13 +3,17 @@ package handler
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/askie/grix/backend/internal/agentsync"
+	toolruntime "github.com/askie/grix/backend/internal/agenttoolbar/runtime"
 	bindingstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/snowflake"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/ws/agentapi"
+	"github.com/askie/grix/backend/internal/ws/protocol"
 )
 
 // 守卫:绑定复用前必须确认会话存活。已删除/他人所有的会话一旦被复用,
@@ -133,6 +137,73 @@ func TestConfirmACPImportKeepsReadyState(t *testing.T) {
 		}
 		if err := confirmACPImport(ctx, ack); err == nil {
 			t.Fatalf("accepted stale %s", stale)
+		}
+	}
+}
+
+func TestDiskImportNeedsCapabilityBeforeReservation(t *testing.T) {
+	db := testutil.NewTestDB()
+	defer db.Close()
+	oldDB, oldRedis := store.DB, store.RDB
+	store.DB, store.RDB = db.DB, testutil.NewMockRedis()
+	defer func() { _ = store.RDB.Close(); store.DB, store.RDB = oldDB, oldRedis }()
+	ctx := context.Background()
+	m := &agentapi.Manager{}
+	for i, brand := range []string{"gemini", "qwen", "kiro", "kimi", "copilot", "qodercli", "qoderclicn", "dim"} {
+		aid := int64(70 + i)
+		if err := db.DB.Create(&model.Agent{ID: aid, OwnerID: 1, Status: 1, AgentClientType: brand, ProviderType: 3, AgentName: brand}).Error; err != nil {
+			t.Fatal(err)
+		}
+		req := protocol.AgentSessionBindPayload{AgentID: aid, Cwd: "/work", AgentSessionID: "native"}
+		if res := handleAgentSessionBindAsync(1, req, m); res.Code != "agent_offline" {
+			t.Fatal(res)
+		}
+		profile := toolruntime.Profile{AgentID: aid, OwnerID: 1, ClientType: brand, Online: true, LeaseUntil: time.Now().Add(time.Minute).UnixMilli()}
+		if err := toolruntime.StoreProfileForOwner(ctx, profile, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if res := handleAgentSessionBindAsync(1, req, m); res.Code != "connector_upgrade_required" || res.SessionID != "" {
+			t.Fatal(res)
+		}
+		profile.Capabilities = []string{"acp_history_v1"}
+		if err := toolruntime.StoreProfileForOwner(ctx, profile, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := m.ACPHistorySupport(aid, 1, brand); !ok {
+			t.Fatal(brand)
+		}
+	}
+	for _, v := range []any{&model.Session{}, &model.AgentSessionBinding{}, &model.AgentSessionSyncState{}} {
+		var count int64
+		if err := db.DB.Model(v).Count(&count).Error; err != nil || count != 0 {
+			t.Fatal(count, err)
+		}
+	}
+}
+
+func TestOnlyMatchingFailedACPEntryCanRetry(t *testing.T) {
+	db := testutil.NewTestDB()
+	defer db.Close()
+	old := store.DB
+	store.DB = db.DB
+	defer func() { store.DB = old }()
+	entries := []map[string]any{}
+	for _, id := range []string{"failed", "active", "other", "pending"} {
+		status := id
+		if id == "other" {
+			status = "failed"
+		}
+		row := bindingstore.BindingRecord{AgentID: 11, SessionID: id, ProviderKey: "acp", BindingID: id, Cwd: "/work", Status: status, Meta: map[string]any{"requires_cli_binding_id": true, "agent_session_id": id}}
+		if err := bindingstore.UpsertBinding(context.Background(), row); err != nil {
+			t.Fatal(err)
+		}
+		entries = append(entries, map[string]any{"agentType": "qwen", "aibotSessionId": id, "agentSessionId": id, "cwd": "/work"})
+	}
+	entries[2]["cwd"] = "/elsewhere"
+	exposeFailedACPImports(11, entries)
+	for i, e := range entries {
+		if (e["aibotSessionId"] == nil) != (i == 0) {
+			t.Fatal(entries)
 		}
 	}
 }

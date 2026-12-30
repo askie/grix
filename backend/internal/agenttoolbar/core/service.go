@@ -139,6 +139,7 @@ func (s *Service) handleActionWithSnapshot(
 	if req.TargetAgentID > 0 && req.TargetAgentID != snapshot.AgentID {
 		return rejectAck(snapshot, req, "agent_mismatch", "toolbar target agent mismatch", buildInput.Language)
 	}
+	req = toolprotocol.RestoreCodexScope(req)
 	if !sameActionScope(req, snapshot.ToolbarID) {
 		if s.notifier != nil {
 			_ = s.notifier.Sync(ctx, ownerID, snapshot)

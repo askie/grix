@@ -12,8 +12,8 @@ import (
 	"github.com/askie/grix/backend/internal/model"
 )
 
-// Flutter echoes toolbar_id even across a confirmation dialog. Keep the item
-// and action names stable, and never send native IDs or workspace paths to the app.
+// Flutter echoes toolbar_id even across a confirmation dialog. Codex uses
+// the echoed item ID on the wire. Never send native IDs or workspace paths to the app.
 func scopedToolbarID(base string, in BuildInput) string {
 	b := in.Binding
 	generation, _ := b.Meta["cli_binding_id"].(string)

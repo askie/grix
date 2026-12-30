@@ -1,9 +1,12 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 
+	bindingstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	wsagentapi "github.com/askie/grix/backend/internal/ws/agentapi"
 	"github.com/askie/grix/backend/internal/ws/protocol"
@@ -49,8 +52,32 @@ func HandleAgentSessionBindingsList(_ HubInterface, conn ConnInterface, pkt *pro
 				userID, agentID, err, 0)
 			resp.Error = err.Error()
 		} else {
+			exposeFailedACPImports(agentID, sessions)
 			resp.Bindings = sessions
 		}
 		conn.SendPayload(protocol.CmdAgentSessionBindingsListResp, seq, resp)
 	}()
+}
+
+// A failed pre-generation import has a local chat ID but no usable history.
+// Let tapping its scanned disk entry retry the normal, validated bind flow.
+func exposeFailedACPImports(agentID int64, sessions []map[string]any) {
+	var failed map[string]bindingstore.BindingRecord
+	for _, entry := range sessions {
+		brand, _ := entry["agentType"].(string)
+		sid, _ := entry["aibotSessionId"].(string)
+		if sid == "" || !model.HasDiskACPHistory(brand) {
+			continue
+		}
+		if failed == nil {
+			var err error
+			failed, err = bindingstore.FailedACPImports(context.Background(), agentID)
+			if err != nil || len(failed) == 0 {
+				return
+			}
+		}
+		if row, ok := failed[sid]; ok && row.BindingID == entry["agentSessionId"] && row.Cwd == entry["cwd"] {
+			delete(entry, "aibotSessionId")
+		}
+	}
 }

@@ -39,7 +39,7 @@ func ToWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnaps
 			})
 		}
 		items = append(items, wsprotocol.AgentToolbarItemPayload{
-			ItemID:                item.ItemID,
+			ItemID:                toolprotocol.WireItemID(snapshot.ToolbarID, item.ItemID),
 			GroupID:               item.GroupID,
 			Kind:                  item.Kind,
 			ActionID:              item.ActionID,
@@ -70,7 +70,7 @@ func ToWireSnapshot(snapshot toolprotocol.Snapshot) wsprotocol.AgentToolbarSnaps
 	return wsprotocol.AgentToolbarSnapshotPayload{
 		SessionID:     snapshot.SessionID,
 		AgentID:       snapshot.AgentID,
-		ToolbarID:     snapshot.ToolbarID,
+		ToolbarID:     toolprotocol.WireToolbarID(snapshot.ToolbarID),
 		Revision:      snapshot.Revision,
 		Visible:       snapshot.Visible,
 		UpdatedAt:     snapshot.UpdatedAt,
