@@ -2,6 +2,8 @@ package acp
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -53,6 +55,11 @@ func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotoc
 		Disabled: !in.Runtime.Online || !in.Runtime.HasLocalAction("session_control"),
 		Options:  []toolprotocol.Option{{OptionID: "status", Label: "查看状态"}, {OptionID: "unbind", Label: "解绑", Disabled: in.Run.HasActiveRun}},
 	})
+	if p.Profile.Provider == "acp" && in.Runtime.Online {
+		if item, ok := cliContextWindow(in.Binding.Meta); ok {
+			snap.Items = append(snap.Items, item)
+		}
+	}
 	if in.Run.HasActiveRun || !in.Runtime.Online {
 		return snap, nil
 	}
@@ -178,4 +185,34 @@ func cliCommandAvailable(raw any, name string) bool {
 		}
 	}
 	return false
+}
+
+// Derive the display from counts in the same session snapshot. Never infer
+// token counts from a percentage, or treat context usage as account quota.
+func cliContextWindow(meta map[string]any) (toolprotocol.Item, bool) {
+	raw, _ := meta["context_window"].(map[string]any)
+	count := func(key string) (float64, bool) {
+		switch raw[key].(type) {
+		case float64, float32, int, int64:
+			n := shared.MetaFloat64(raw, key)
+			return n, n >= 0 && n < 1<<53 && n == math.Trunc(n)
+		}
+		return 0, false
+	}
+	used, u := count("used")
+	size, s := count("size")
+	if !u || !s || size <= 0 || used > size {
+		return toolprotocol.Item{}, false
+	}
+	pct := used / size * 100
+	variant := "secondary"
+	if pct >= 85 {
+		variant = "warning"
+	}
+	return toolprotocol.Item{
+		ItemID: "context_window", GroupID: "session_control", Kind: toolprotocol.ItemKindProgress,
+		ActionID: "context_window", Variant: variant, Percent: pct, CenterText: shared.PercentCenterText(pct),
+		ProgressDesc: "会话上下文", ProgressDetail: fmt.Sprintf("%.0f / %.0f tokens", used, size),
+		Tooltip: "会话上下文用量（只读）", Disabled: true,
+	}, true
 }

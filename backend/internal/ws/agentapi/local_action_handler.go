@@ -613,6 +613,8 @@ func inferProviderReplyConfig(adapterID string) sessionControlReplyConfig {
 			cfg.bindingIDKeys = []string{"zcode_session_id", "zcodeSessionId"}
 		case "amp":
 			cfg.bindingIDKeys = []string{"amp_thread_id", "ampThreadId"}
+		default:
+			cfg.bindingIDKeys = []string{"cli_task_session_id"}
 		}
 		return cfg
 	}
@@ -2374,6 +2376,9 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 			}
 		}
 		if !prepareCLIProjection(&record, meta, opening, outcome == "unbound") {
+			return
+		}
+		if outcome != "unbound" && !acceptCLITaskID(p, record, extractToolbarBindingID(conn, binding)) {
 			return
 		}
 		record.ProviderKey = p.Provider

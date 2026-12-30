@@ -1771,6 +1771,13 @@ func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, 
 	return true
 }
 
+// Single-turn CLI sessions never switch sources inside a workspace binding.
+// Only an explicit unbind may retire the native thread.
+func acceptCLITaskID(p model.CLIProfile, record toolstore.BindingRecord, incoming string) bool {
+	return p.Provider == "acp" || p.Provider == "zcode" || incoming == "" ||
+		record.BindingID == "" || record.BindingID == incoming
+}
+
 func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any, metadataOnly bool) bool {
 	if conn == nil || conn.agentID <= 0 || sessionID == "" {
 		return false
@@ -1793,9 +1800,16 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		if unbind {
 			meta = nil
 		}
-		if opening || (cwd != "" && workerStatus == "busy") {
+		nativeID := extractToolbarBindingID(conn, meta)
+		if !unbind && !acceptCLITaskID(p, record, nativeID) {
+			return false
+		}
+		// A process can discover its thread only after producing its first result.
+		taskReady := metadataOnly && workerStatus == "ready" && nativeID != "" &&
+			p.Provider != "acp" && p.Provider != "zcode" && toolbarMetaString(meta, "cli_binding_id") != ""
+		if opening || (cwd != "" && workerStatus == "busy") || taskReady {
 			record.ProviderKey = p.Provider
-			record.BindingID = firstNonEmpty(extractToolbarBindingID(conn, meta), record.BindingID)
+			record.BindingID = firstNonEmpty(nativeID, record.BindingID)
 			if record.Meta == nil {
 				record.Meta = map[string]any{}
 			}

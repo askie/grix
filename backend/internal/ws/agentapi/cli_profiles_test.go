@@ -470,3 +470,82 @@ func TestCLICommandRemovalOnEmptyUpdate(t *testing.T) {
 		t.Fatal("stale commands retained")
 	}
 }
+
+func TestCLITaskThreadAfterFirstResponse(t *testing.T) {
+	defer setupApprovalCardRouteTest(t)()
+	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
+	defer mgr.Shutdown()
+	for i, name := range []string{"amp", "command-code", "openclaude", "rovodev", "continue", "aider"} {
+		conn := &agentConn{agentID: int64(9200 + i), ownerID: 19, clientType: name, adapterID: name + "/base"}
+		key := "cli_task_session_id"
+		if name == "amp" {
+			key = "amp_thread_id"
+		}
+		update := func(native, generation string, small bool) bool {
+			return mgr.persistBindingUpdate(conn, "chat", "/project", "ready", map[string]any{"cli_binding_id": generation, key: native}, small)
+		}
+		if !update("", "one", false) || !update("first", "one", true) || update("other", "one", true) || update("other", "two", true) {
+			t.Fatal(name, "unexpected session transition")
+		}
+		row, ok, err := toolstore.LoadBinding(context.Background(), conn.agentID, "chat")
+		if err != nil || !ok || row.BindingID != "first" || row.Meta["agent_session_id"] != "first" {
+			t.Fatal(name, row, err)
+		}
+	}
+}
+
+func TestCLICommandVisibleOutputBeforeTerminal(t *testing.T) {
+	handler := &mockStreamChunkHandler{}
+	mgr := NewManager("", 30*time.Second, nil, handler.handle, nil, nil)
+	defer mgr.Shutdown()
+	for i, p := range model.CLIProfiles() {
+		conn := &agentConn{agentID: int64(3100 + i), ownerID: 200, clientID: "test", clientType: p.ID, adapterID: p.ID + "/base", send: make(chan []byte, 64)}
+		for _, text := range []string{"Sessions (1)", "Status: alive=true", "Local output stopped."} {
+			id := fmt.Sprintf("cli-%d", len(handler.calls))
+			registerStreamChunkOwnership(t, mgr, id, "chat", conn.agentID, conn.ownerID)
+			start := len(handler.calls)
+			for j, delta := range []string{text, ""} {
+				payload := AgentStreamChunkPayload{EventID: id, SessionID: "chat", DeltaContent: delta, ChunkSeq: int64(j + 1), IsFinish: j == 1, ClientMsgID: id}
+				mgr.handleClientStreamChunk(conn, makePacket(t, "client_stream_chunk", int64(j+1), payload))
+			}
+			if len(handler.calls) != start+2 || handler.calls[start].DeltaContent != text || !handler.calls[start+1].IsFinish {
+				t.Fatal(p.ID, id, "not delivered")
+			}
+			var status protocol.AgentDeliveryStatusPayload
+			applyEventResultDeliveryStatus(&status, EventResultPayload{Status: "responded", Msg: "not visible"})
+			if status.Msg != "" || status.Status != protocol.AgentDeliveryStatusResponded {
+				t.Fatal(status)
+			}
+		}
+	}
+}
+
+func TestCLIProfileContextWindow(t *testing.T) {
+	for _, p := range model.CLIProfiles() {
+		pkg := toolbar.ProfilePackage{Profile: p}
+		var input core.BuildInput
+		input.Binding.Cwd = "/workspace"
+		input.Runtime.Online = true
+		input.Run.HasActiveRun = true
+		for _, used := range []any{float64(90), 0, nil, "87", -1, 101, 1.5} {
+			input.Binding.Meta = map[string]any{"context_window": map[string]any{"size": 100, "used": used}}
+			snap, err := pkg.Build(context.Background(), input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			visible := false
+			for _, item := range snap.Items {
+				if item.ItemID != "context_window" {
+					continue
+				}
+				visible = true
+				if !item.Disabled || item.LocalAction != "" || used == float64(90) && (item.Percent != 90 || item.Variant != "warning") {
+					t.Fatal(p.ID, item)
+				}
+			}
+			if visible != (p.Provider == "acp" && (used == float64(90) || used == 0)) {
+				t.Fatal(p.ID, used, visible)
+			}
+		}
+	}
+}
