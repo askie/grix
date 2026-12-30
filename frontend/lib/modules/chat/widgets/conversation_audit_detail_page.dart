@@ -2392,6 +2392,8 @@ String? _normalizeAuditClientKey(Object? value) {
   final raw = _asNullableString(value)?.toLowerCase();
   if (raw == null) return null;
   final firstSegment = raw.split('/').first.trim();
+  // Preserve registered client IDs such as prime-agent and command-code.
+  if (systemAgentClientTypeMeta(firstSegment) != null) return firstSegment;
   final normalized = firstSegment.replaceAll(RegExp(r'[-_\s]+'), '');
   return switch (normalized) {
     'githubcopilot' => 'copilot',
@@ -2406,7 +2408,10 @@ String? _normalizeAuditClientKey(Object? value) {
 
 bool _isAuditBridgeProvider(Object? value) {
   final normalized = _normalizeAuditClientKey(value);
-  return normalized == 'acp' || normalized == 'agentapi' || normalized == 'api';
+  return normalized == 'acp' ||
+      normalized == 'oneshot' ||
+      normalized == 'agentapi' ||
+      normalized == 'api';
 }
 
 String _timelineDurationLabel(Map<String, dynamic> span) {

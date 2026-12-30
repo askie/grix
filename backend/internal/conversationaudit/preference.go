@@ -94,7 +94,25 @@ func ApplyTurnPreference(extra json.RawMessage, userID int64, agentIDs []int64) 
 			return nil
 		}
 	}
+	if envelope == nil {
+		envelope = map[string]json.RawMessage{}
+	}
 	delete(envelope, "audit")
+	// Connectors also understand the legacy extra.extra.audit location.
+	// Strip it before consulting either the feature gate or the preference.
+	if raw, ok := envelope["extra"]; ok {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(raw, &nested) == nil {
+			if _, present := nested["audit"]; present {
+				delete(nested, "audit")
+				clean, err := json.Marshal(nested)
+				if err != nil {
+					return nil
+				}
+				envelope["extra"] = clean
+			}
+		}
+	}
 	if userID <= 0 || len(agentIDs) == 0 || store.DB == nil || !FeatureEnabled(userID) {
 		return marshalTurnEnvelope(envelope)
 	}

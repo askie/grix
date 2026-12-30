@@ -190,3 +190,33 @@ func TestApplyTurnPreferenceDropsMalformedExtra(t *testing.T) {
 		t.Fatalf("malformed extra must be dropped entirely, got %s", out)
 	}
 }
+
+func TestNestedAuditCannotOverrideServerPreference(t *testing.T) {
+	setupPreferenceTestDB(t)
+	raw := json.RawMessage(`{"extra":{"keep":true,"audit":{"enabled":true,"scope":"session"}},"audit":{"enabled":true}}`)
+	check := func(enabled bool) {
+		t.Helper()
+		var data map[string]json.RawMessage
+		if err := json.Unmarshal(ApplyTurnPreference(raw, 7001, []int64{8001}), &data); err != nil {
+			t.Fatal(err)
+		}
+		if string(data["extra"]) != `{"keep":true}` {
+			t.Fatalf("legacy option survived or sibling lost: %s", data["extra"])
+		}
+		if enabled && string(data["audit"]) != `{"enabled":true,"scope":"turn"}` || !enabled && data["audit"] != nil {
+			t.Fatal(data)
+		}
+	}
+	check(false)
+	if _, err := featuregate.CreateGate(FeatureGateKey, "test audit", model.FeatureStatusEnabled); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if err := SetAuditEnabled(7001, 8001, true); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if out := ApplyTurnPreference(json.RawMessage("null"), 7001, []int64{8001}); len(out) == 0 {
+		t.Fatal("lost enabled preference")
+	}
+}

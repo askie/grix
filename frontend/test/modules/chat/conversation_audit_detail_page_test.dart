@@ -265,7 +265,7 @@ void main() {
     expect(find.text('0ms'), findsOneWidget);
   });
 
-  testWidgets('shows real client labels for ACP audit manifests', (
+  testWidgets('shows real client labels for audit manifests', (
     WidgetTester tester,
   ) async {
     Future<void> verify({
@@ -289,6 +289,21 @@ void main() {
       expect(find.text('acp'), findsNothing);
     }
 
+    for (final (provider, client, label) in [
+      ('acp', 'kilo', 'Kilo Code'),
+      ('acp', 'prime-agent', 'Prime Agent'),
+      ('oneshot', 'command-code', 'Command Code'),
+      ('oneshot', 'amp', 'Amp'),
+      ('zcode', 'zcode', 'Z.ai ZCode'),
+    ]) {
+      await verify(
+        provider: provider,
+        modelId: 'claude-via-relay',
+        extras: {'agent_client_type': client},
+        expectedLabel: label,
+      );
+      expect(find.text('Claude'), findsNothing);
+    }
     await verify(
       provider: 'acp',
       modelId: 'kimi-k2',
