@@ -196,3 +196,15 @@ func HasDiskACPHistory(brand string) bool {
 	}
 	return false
 }
+
+// IsLegacyACPClient identifies Node ACP clients outside the manual profile registry.
+// The fallback provider key is also used by non-ACP clients.
+func IsLegacyACPClient(brand string) bool {
+	switch NormalizeAgentClientType(brand) {
+	case AgentClientTypeMCode, AgentClientTypeTraeCli, AgentClientTypeCodeBuddy,
+		AgentClientTypeGrok, AgentClientTypeQwenPaw, AgentClientTypeZeroClaw,
+		AgentClientTypeReasonix, AgentClientTypeHermes, AgentClientTypeACP:
+		return true
+	}
+	return HasDiskACPHistory(brand)
+}

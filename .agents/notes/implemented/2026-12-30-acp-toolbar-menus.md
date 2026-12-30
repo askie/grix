@@ -14,6 +14,10 @@ Manual profiles and disk imports reserve the same binding row before seeding his
 
 On a plain open after unbinding a versioned disk ACP session, the owning node sends the last retired generation in `acp_reopen_after`. The connector persists a fresh generation and reports both generations, the directory and the native session on ready and opened. Either message can activate the row under lock. Ignore retired generations and metadata-only attempts to activate the row. Keep the busy state across duplicate confirmations and quota updates. Only plain sessions may replace a lost native session through a matching recreation event.
 
+For new legacy ACP chats, merge the open acknowledgement into the pending reservation under the same row lock used by worker cards. Preserve command snapshots and live worker status. Reject confirmations after a conflicting binding change.
+
+For versioned ACP quota refreshes, send `cwd`, `acp_session_id` and `cli_binding_id` in `get_rate_limits` params. Compare the request snapshot, result and locked row before merging quota fields. Missing context data leaves the previous sample intact.
+
 ## Alternatives
 
 Publishing arbitrary names from the process would expand the curated catalog. Treating an empty list as missing would preserve stale options.
@@ -26,6 +30,8 @@ New disk-backed imports require a generation before the first history page. This
 
 A connector without resume support cannot continue a wrapped cursor until upgraded. Resetting to page zero could mix a changed source with positional message IDs already committed.
 
+Older connectors cannot refresh versioned ACP quota rows manually until they echo all three fields. Existing unversioned sessions remain compatible.
+
 ## Verification
 
 See TestAcpMenuOnlyNarrowsNativeCommands and TestToolbarPendingOutcomes in the backend tests.
@@ -33,3 +39,5 @@ See TestAcpMenuOnlyNarrowsNativeCommands and TestToolbarPendingOutcomes in the b
 Import coverage includes TestSessionBindProviderFromOwnedAgent, TestConfirmACPImportKeepsReadyState, TestDiskACPImportCardGeneration, TestACPImportRetryAndRebind and TestCLIHistoryRetainsSnapshotOnCursorRejection. The TestCLIRegression cases exercise missing IDs, multiple retired generations, delayed pages and partial import recovery.
 
 TestDiskACPPlainReopen covers all eight disk-backed ACP brands, including duplicate opens, repeated unbinds and delayed messages.
+
+TestPlainACPClients, TestPlainACPAppBinding and TestPlainACPMetadataKeepsBusy exercise legacy opens. TestACPQuotaDispatch and TestACPQuotaResultScope cover the request payload and stale quota results.

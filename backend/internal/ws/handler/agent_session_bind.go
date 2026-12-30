@@ -66,6 +66,7 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		return bindError("invalid_agent_session", errors.New("session provider does not match agent"))
 	}
 	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
+	plainACP := payload.AgentSessionID == "" && model.IsLegacyACPClient(agent.AgentClientType)
 	acpImport := model.HasDiskACPHistory(agent.AgentClientType) && payload.AgentSessionID != ""
 	var sessionID string
 	staleImport := false
@@ -167,9 +168,12 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	// 按请求者 userID 作为 owner 精确路由（agent 共享多连接物理隔离）。
 	bindResp, err := mgr.SendSessionBindActionAndWait(payload.AgentID, userID, sessionID, actorID, payload.Cwd, providerKey, payload.AgentSessionID)
 	recordFailure := func(status string, cause error) {
-		if versionedImport {
+		if versionedImport || plainACP {
 			_, _ = bindingstore.ChangeBinding(ctx, payload.AgentID, sessionID, false, func(row *bindingstore.BindingRecord) bool {
-				if row.ProviderKey != providerKey || row.Status != "pending" || row.WorkerStatus != "pending" || row.Cwd != payload.Cwd || row.BindingID != payload.AgentSessionID || row.Meta["cli_binding_id"] != nil {
+				alreadyFailed := plainACP && row.WorkerStatus == "failed" && status == "failed"
+				if row.ProviderKey != providerKey || row.Status != "pending" || (row.WorkerStatus != "pending" && !alreadyFailed) ||
+					row.Cwd != payload.Cwd || row.BindingID != payload.AgentSessionID || row.Meta["cli_binding_id"] != nil ||
+					plainACP && (row.Meta["requires_cli_binding_id"] == true || row.Meta["retired_cli_binding_id"] != nil) {
 					return false
 				}
 				if row.Meta == nil {
@@ -267,6 +271,11 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		if err := confirmCLIAppBinding(ctx, confirmed); err != nil {
 			return bindError("session_create_failed", err)
 		}
+	} else if plainACP {
+		if err := confirmPlainACP(ctx, &confirmed, payload.Cwd); err != nil {
+			return bindError("session_create_failed", err)
+		}
+		binding["workerStatus"] = confirmed.WorkerStatus
 	} else if err := bindingstore.UpsertBinding(ctx, confirmed); err != nil {
 		return bindError("session_create_failed", err)
 	}
@@ -277,6 +286,43 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		Status:    "active",
 		Binding:   binding,
 	}
+}
+
+// A new chat has no native ID until open completes. Ready and busy cards can
+// arrive before that acknowledgement. Merge only into the original reservation.
+func confirmPlainACP(ctx context.Context, ack *bindingstore.BindingRecord, requested string) error {
+	applied, err := bindingstore.ChangeBinding(ctx, ack.AgentID, ack.SessionID, false, func(row *bindingstore.BindingRecord) bool {
+		if row.Status != "pending" || row.ProviderKey != "acp" || ack.ProviderKey != row.ProviderKey ||
+			row.Cwd == "" || (row.Cwd != requested && row.Cwd != ack.Cwd) ||
+			(row.BindingID != "" && row.BindingID != ack.BindingID) ||
+			row.Meta["requires_cli_binding_id"] == true || row.Meta["cli_binding_id"] != nil ||
+			row.Meta["retired_cli_binding_id"] != nil || row.WorkerStatus == "stopped" || row.WorkerStatus == "failed" {
+			return false
+		}
+		if row.Meta == nil {
+			row.Meta = map[string]any{}
+		}
+		for key, value := range ack.Meta {
+			if value != "" {
+				row.Meta[key] = value
+			}
+		}
+		delete(row.Meta, "requested_cwd")
+		delete(row.Meta, "error")
+		row.Status, row.BindingID, row.Cwd = "active", ack.BindingID, ack.Cwd
+		if row.WorkerStatus == "pending" || row.WorkerStatus == "" || row.WorkerStatus == "starting" {
+			row.WorkerStatus = ack.WorkerStatus
+		}
+		ack.WorkerStatus = row.WorkerStatus
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return errors.New("ACP workspace changed during open")
+	}
+	return nil
 }
 
 func confirmACPImport(ctx context.Context, confirmed bindingstore.BindingRecord) error {

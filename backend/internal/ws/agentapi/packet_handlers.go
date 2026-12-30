@@ -1842,7 +1842,7 @@ func projectBinding(conn *agentConn, sessionID string, change func(*toolstore.Bi
 	ctx := context.Background()
 	_, manual := model.LookupCLIProfile(conn.clientType)
 	disk := model.HasDiskACPHistory(conn.clientType)
-	if manual || disk {
+	if manual || model.IsLegacyACPClient(conn.clientType) {
 		applied, err := toolstore.ChangeBinding(ctx, conn.agentID, sessionID, true, func(row *toolstore.BindingRecord) bool {
 			if row.Status == "deleted" || disk && (row.Meta["requires_cli_binding_id"] == true || toolbarMetaString(row.Meta, "cli_binding_id", "retired_cli_binding_id") != "") {
 				return false
@@ -1918,7 +1918,7 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 		if cwd != "" {
 			record.Cwd = cwd
 		}
-		if workerStatus != "" && !(metadataOnly && model.HasDiskACPHistory(conn.clientType)) {
+		if workerStatus != "" && !(metadataOnly && model.IsLegacyACPClient(conn.clientType)) {
 			record.WorkerStatus = workerStatus
 		}
 		normalizeSettingsStateMeta(meta, record.Meta, time.Now())

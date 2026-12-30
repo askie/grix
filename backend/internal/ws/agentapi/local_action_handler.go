@@ -28,8 +28,17 @@ import (
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
 
+type acpQuotaScope struct {
+	generation, native, cwd string
+}
+
+func quotaScope(row *toolstore.BindingRecord) acpQuotaScope {
+	return acpQuotaScope{toolbarMetaString(row.Meta, "cli_binding_id"), row.BindingID, row.Cwd}
+}
+
 // pendingLocalAction tracks a local_action sent to a plugin, waiting for result.
 type pendingLocalAction struct {
+	quotaBinding         *acpQuotaScope
 	actionID             string
 	kind                 string
 	agentID              int64
@@ -2162,6 +2171,29 @@ func (m *Manager) DispatchToolbarLocalAction(req ToolbarLocalActionRequest) bool
 		displayLabel: strings.TrimSpace(req.DisplayLabel),
 		timeoutMs:    req.TimeoutMs,
 	}
+	if pending.kind == "get_rate_limits" {
+		row, found, err := toolstore.LoadBinding(context.Background(), req.AgentID, pending.sessionID)
+		if err != nil {
+			return false
+		}
+		if found && row.ProviderKey == "acp" {
+			scope := quotaScope(&row)
+			pending.quotaBinding = &scope
+			if scope.generation != "" {
+				if scope.cwd == "" || scope.native == "" {
+					return false
+				}
+				action.Params = maps.Clone(req.Params)
+				if action.Params == nil {
+					action.Params = map[string]any{}
+				}
+				action.Params["session_id"] = pending.sessionID
+				action.Params["cli_binding_id"] = scope.generation
+				action.Params["acp_session_id"] = scope.native
+				action.Params["cwd"] = scope.cwd
+			}
+		}
+	}
 	if strings.TrimSpace(req.ActionType) == "thread_compact" {
 		m.sendThreadCompactStartCard(pending)
 	}
@@ -2495,7 +2527,6 @@ func (m *Manager) persistRateLimitsResult(pending *pendingLocalAction, payload p
 	if !hasRateLimits && !hasContextWindow && !hasProviderQuota && !hasExtraLimits {
 		return
 	}
-	record, _, _ := toolstore.LoadBinding(context.Background(), pending.agentID, pending.sessionID)
 	meta := map[string]any{}
 	if hasRateLimits {
 		meta["rate_limits"] = normalizeRateLimitProjection(rateLimitsRaw, result["sampledAt"])
@@ -2509,10 +2540,31 @@ func (m *Manager) persistRateLimitsResult(pending *pendingLocalAction, payload p
 	if hasExtraLimits {
 		meta["extra_limits"] = extraLimitsRaw
 	}
-	record.Meta = mergeToolbarMeta(record.Meta, meta)
-	record.AgentID = pending.agentID
-	record.SessionID = pending.sessionID
-	if err := toolstore.UpsertBinding(context.Background(), record); err != nil {
+	// Never upsert an unlocked snapshot over a concurrent unbind or worker
+	// update. Versioned ACP replies must prove the exact native session too.
+	received := acpQuotaScope{resultString(result, "cli_binding_id"), resultString(result, "acp_session_id"), resultString(result, "cwd")}
+	_, err := toolstore.ChangeBinding(context.Background(), pending.agentID, pending.sessionID, true, func(row *toolstore.BindingRecord) bool {
+		if row.Status == "deleted" || row.Status == "unbound" {
+			return false
+		}
+		current := quotaScope(row)
+		if pending.quotaBinding != nil && (row.ProviderKey != "acp" || current != *pending.quotaBinding) {
+			return false
+		}
+		if received.generation != "" || current.generation != "" || row.Meta["requires_cli_binding_id"] == true || row.Meta["retired_cli_binding_id"] != nil {
+			if row.ProviderKey != "acp" || received.generation == "" || received.native == "" || received.cwd == "" || received != current {
+				return false
+			}
+		} else if row.ProviderKey == "acp" && ((received.cwd != "" && received.cwd != row.Cwd) || (received.native != "" && row.BindingID != "" && received.native != row.BindingID)) {
+			return false
+		}
+		if row.ProviderKey == "acp" && contextWindowRaw == nil {
+			delete(meta, "context_window")
+		}
+		row.Meta = mergeToolbarMeta(row.Meta, meta)
+		return true
+	})
+	if err != nil {
 		logger.L.Warnf("persist rate_limits failed agent=%d session=%s err=%v", pending.agentID, pending.sessionID, err)
 	}
 }

@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"encoding/json"
 	toolstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"testing"
@@ -135,5 +136,106 @@ func TestDiskACPPlainReopen(t *testing.T) {
 				t.Fatal("second reopen")
 			}
 		})
+	}
+}
+
+func TestACPQuotaResultScope(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	ctx := context.Background()
+	for _, sid := range []string{"same", "rebound", "unbound", "request", "missing", "native", "cwd", "empty-context"} {
+		t.Run(sid, func(t *testing.T) {
+			row := toolstore.BindingRecord{AgentID: 99, SessionID: sid, ProviderKey: "acp", BindingID: "native", Cwd: "/new", Status: "active", WorkerStatus: "busy", Meta: map[string]any{"cli_binding_id": "B", "requires_cli_binding_id": true, "context_window": map[string]any{"usedPercentage": 17}}}
+			scope := quotaScope(&row)
+			pending := &pendingLocalAction{agentID: 99, sessionID: sid, kind: "get_rate_limits", quotaBinding: &scope}
+			result := map[string]any{"adapterType": "acp", "cli_binding_id": "B", "acp_session_id": "native", "cwd": "/new", "contextWindow": map[string]any{"usedPercentage": 73}, "providerQuota": map[string]any{"success": true}}
+			switch sid {
+			case "rebound":
+				result["cli_binding_id"] = "A"
+			case "request":
+				scope.generation = "A"
+			case "missing":
+				delete(result, "cli_binding_id")
+			case "native":
+				result["acp_session_id"] = "other"
+			case "cwd":
+				result["cwd"] = "/old"
+			case "unbound":
+				row.Retire("B")
+			case "empty-context":
+				result["contextWindow"] = nil
+			}
+			if err := toolstore.UpsertBinding(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			(&Manager{}).persistRateLimitsResult(pending, protocol.LocalActionResultPayload{Status: "ok", Result: result})
+			got, _, err := toolstore.LoadBinding(ctx, 99, sid)
+			if err != nil || got.Status != row.Status || got.WorkerStatus != row.WorkerStatus || got.BindingID != row.BindingID {
+				t.Fatal(got, err)
+			}
+			if (got.Meta["provider_quota"] != nil) != (sid == "same" || sid == "empty-context") {
+				t.Fatal(got.Meta)
+			}
+			if sid != "unbound" {
+				pct := float64(17)
+				if sid == "same" {
+					pct = 73
+				}
+				if got.Meta["context_window"].(map[string]any)["usedPercentage"] != pct {
+					t.Fatal(got.Meta)
+				}
+			}
+		})
+	}
+}
+
+func TestACPQuotaDispatch(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	mgr, conn := newQuotaReminderManager(t)
+	row := toolstore.BindingRecord{AgentID: conn.agentID, SessionID: "quota-chat", ProviderKey: "acp", BindingID: "native", Cwd: "/new", Status: "active", WorkerStatus: "busy", Meta: map[string]any{"cli_binding_id": "B"}}
+	if err := toolstore.UpsertBinding(context.Background(), row); err != nil {
+		t.Fatal(err)
+	}
+	req := ToolbarLocalActionRequest{ActionID: "quota-check", ActionType: "get_rate_limits", AgentID: conn.agentID, OwnerID: conn.ownerID, SessionID: row.SessionID, Params: map[string]any{"session_id": row.SessionID}}
+	if !mgr.DispatchToolbarLocalAction(req) {
+		t.Fatal("dispatch failed")
+	}
+	if len(req.Params) != 1 {
+		t.Fatal("mutated caller params")
+	}
+	pending := mgr.takePendingLocalAction(req.ActionID)
+	if pending == nil || pending.quotaBinding == nil || *pending.quotaBinding != quotaScope(&row) {
+		t.Fatal("missing request scope")
+	}
+	select {
+	case data := <-conn.send:
+		var pkt protocol.Packet
+		var action protocol.LocalActionPayload
+		if err := json.Unmarshal(data, &pkt); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(pkt.Payload, &action); err != nil {
+			t.Fatal(err)
+		}
+		if action.Params["session_id"] != row.SessionID || action.Params["cli_binding_id"] != "B" || action.Params["acp_session_id"] != "native" || action.Params["cwd"] != row.Cwd {
+			t.Fatal(action.Params)
+		}
+	default:
+		t.Fatal("missing action")
+	}
+}
+
+func TestPlainACPMetadataKeepsBusy(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	m := &Manager{}
+	for _, brand := range []string{"kiro", "mcode", "traecli", "codebuddy", "grok", "qwenpaw", "zeroclaw", "reasonix", "hermes", "acp"} {
+		conn := &agentConn{agentID: 99, clientType: brand}
+		if !m.persistBindingUpdate(conn, brand, "/dir", "busy", map[string]any{"model_id": "chosen"}, false) ||
+			!m.persistBindingUpdate(conn, brand, "/dir", "ready", map[string]any{"acp_commands": []string{}}, true) {
+			t.Fatal(brand)
+		}
+		row, ok, err := toolstore.LoadBinding(context.Background(), 99, brand)
+		if err != nil || !ok || row.WorkerStatus != "busy" || row.Meta["model_id"] != "chosen" || row.Meta["acp_commands"] == nil {
+			t.Fatal(brand, row, err)
+		}
 	}
 }
