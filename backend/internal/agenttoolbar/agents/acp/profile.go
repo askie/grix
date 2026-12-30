@@ -27,11 +27,14 @@ func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotoc
 			for i := range item.Commands {
 				item.Commands[i].Source = "cli"
 			}
-			if in.Binding.Cwd != "" && in.Runtime.Online && slices.Contains(in.Runtime.Capabilities, "cli_inspect_v1") {
+			if strings.TrimSpace(in.Binding.Cwd) != "" && in.Runtime.Online && slices.Contains(in.Runtime.Capabilities, "cli_inspect_v1") {
 				item.Commands = append(item.Commands,
 					toolprotocol.CommandItem{ID: "/models", Name: "/models", Exec: "/models", Source: "cli", Description: "查看当前会话可用模型和推理等级"},
 					toolprotocol.CommandItem{ID: "/tokens", Name: "/tokens", Exec: "/tokens", Source: "cli", Description: "查看当前会话可用的 Token 统计"},
 				)
+			}
+			if strings.TrimSpace(in.Binding.Cwd) != "" && in.Runtime.Online && slices.Contains(in.Runtime.Capabilities, "cli_settings_view_v1") {
+				item.Commands = append(item.Commands, toolprotocol.CommandItem{ID: "/settings", Name: "/settings", Exec: "/settings", Source: "cli", Description: "查看当前选择、本会话保存的参数和新会话默认值"})
 			}
 			if p.Profile.Provider == "acp" && !in.Run.HasActiveRun && in.Runtime.Online {
 				for _, name := range []string{"help", "context", "diff", "usage", "compact", "review"} {

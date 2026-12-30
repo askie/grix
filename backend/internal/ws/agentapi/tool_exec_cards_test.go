@@ -10,6 +10,7 @@ import (
 	"time"
 
 	acpadapter "github.com/askie/grix/backend/internal/agentadapter/acp"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
 	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/toolcard"
@@ -238,7 +239,9 @@ func TestHandleSendMsg_StoresEachToolExecutionCardSeparately(t *testing.T) {
 }
 
 func TestCLIProfileToolExecutionRetriesAndFailures(t *testing.T) {
-	for _, family := range []string{"kilo", "zcode", "amp", "openclaude", "command-code"} {
+	// Exercise receiver deduplication independently of which CLI versions emit cards.
+	for _, profile := range model.CLIProfiles() {
+		family := profile.ID
 		t.Run(family, func(t *testing.T) {
 			useMockToolExecRedis(t)
 			var calls []SendMessageReq

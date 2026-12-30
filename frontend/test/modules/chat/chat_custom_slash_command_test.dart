@@ -99,6 +99,7 @@ void main() {
     WidgetTester tester, {
     String commandListItemId = 'slash_commands',
     List<CommandItemModel>? overrideCommands,
+    ValueChanged<CommandItemModel>? onSelected,
   }) async {
     await tester.pumpWidget(
       GetMaterialApp(
@@ -115,7 +116,7 @@ void main() {
                 commandListItemId: commandListItemId,
                 agentId: 'agent-1',
                 sessionId: 'session-1',
-                onSelected: (_) {},
+                onSelected: onSelected ?? (_) {},
               ),
               child: const Text('open'),
             ),
@@ -144,6 +145,31 @@ void main() {
     // 内置命令不带自定义标记。
     expect(find.text('/clear'), findsOneWidget);
   });
+
+  for (final name in ['/settings', '/models', '/tokens']) {
+    testWidgets('实验 CLI 将 $name 原样交给聊天输入', (tester) async {
+      register(ownsAgent: true);
+      CommandItemModel? selected;
+      await pumpSheet(
+        tester,
+        overrideCommands: [
+          CommandItemModel(
+            id: name,
+            name: name,
+            description: '只读查询',
+            exec: name,
+            source: 'cli',
+          ),
+        ],
+        onSelected: (cmd) => selected = cmd,
+      );
+      expect(find.byKey(const Key('chat_slash_command_add_entry')), findsNothing);
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      expect(selected?.exec, name);
+      expect(selected?.source, 'cli');
+    });
+  }
 
   testWidgets('实验 CLI 只展示已注册命令，主人也不能添加自定义项', (tester) async {
     register(ownsAgent: true);
