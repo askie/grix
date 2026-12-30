@@ -78,6 +78,9 @@ func dispatchDispatchAgent(callerAgentID, ownerID int64, params map[string]inter
 	}
 
 	clientType := model.NormalizeAgentClientType(agent.AgentClientType)
+	if _, restricted := model.LookupCLIProfile(clientType); restricted {
+		return nil, 403, "CLI requires an owner direct message"
+	}
 	switch clientType {
 	case model.AgentClientTypeOpenClaw, model.AgentClientTypeHermes:
 		return dispatchAgentViaPrompt(ownerID, callerAgentID, targetAgentID, cwd, task, title, hooks)
@@ -212,6 +215,9 @@ func dispatchAgentViaBinding(ownerID, callerAgentID, targetAgentID int64, client
 
 // dispatchProviderKey 把 agent client type 映射为绑定用 provider_key（与 ws session-bind handler 一致）。
 func dispatchProviderKey(clientType string) string {
+	if p, ok := model.LookupCLIProfile(clientType); ok {
+		return p.Provider
+	}
 	switch model.NormalizeAgentClientType(clientType) {
 	case model.AgentClientTypeClaude:
 		return "claude"

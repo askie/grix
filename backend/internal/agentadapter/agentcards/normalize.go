@@ -57,7 +57,7 @@ func buildAgentCardContentFromChannelData(channelDataRaw json.RawMessage) (strin
 		{"agentStatus", "agent_status", buildAgentStatusCardContent},
 		{"agentQuestion", "agent_question", buildAgentQuestionCardContent},
 		{"agentPairing", "agent_pairing", buildAgentPairingCardContent},
-		{"agentOpenSession", "agent_open_session", buildAgentOpenSessionCardContent},
+		{"agentOpenSession", "agent_open_session", BuildAgentOpenSessionCardContent},
 		{"agentError", "agent_error", buildAgentErrorCardContent},
 	}
 	for _, check := range checks {
@@ -87,7 +87,7 @@ func buildAgentCardContent(bizCard map[string]any) (string, bool) {
 	case "agent_pairing":
 		return buildAgentPairingCardContent(payload)
 	case "agent_open_session":
-		return buildAgentOpenSessionCardContent(payload)
+		return BuildAgentOpenSessionCardContent(payload)
 	case "agent_error":
 		return buildAgentErrorCardContent(payload)
 	default:
@@ -204,7 +204,8 @@ func buildAgentPairingCardContent(payload map[string]any) (string, bool) {
 	), true
 }
 
-func buildAgentOpenSessionCardContent(payload map[string]any) (string, bool) {
+// BuildAgentOpenSessionCardContent builds the shared directory-selection card.
+func BuildAgentOpenSessionCardContent(payload map[string]any) (string, bool) {
 	summaryText := util.NormalizeText(payload["summary_text"])
 	detailText := util.NormalizeText(payload["detail_text"])
 	initialCwd := util.NormalizeText(payload["initial_cwd"])

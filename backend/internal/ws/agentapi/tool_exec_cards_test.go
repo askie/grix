@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	acpadapter "github.com/askie/grix/backend/internal/agentadapter/acp"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
 	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/toolcard"
@@ -234,4 +235,47 @@ func TestHandleSendMsg_StoresEachToolExecutionCardSeparately(t *testing.T) {
 		assert.NotContains(t, calls[i].Content, "tool_execution_group")
 	}
 	assert.Equal(t, "看完了，接着改。", calls[2].Content)
+}
+
+func TestCLIProfileToolExecutionRetriesAndFailures(t *testing.T) {
+	for _, family := range []string{"kilo", "zcode", "amp", "openclaude", "command-code"} {
+		t.Run(family, func(t *testing.T) {
+			useMockToolExecRedis(t)
+			var calls []SendMessageReq
+			mgr := NewManager("", 30*time.Second, func(_ context.Context, req SendMessageReq) (*SendMessageResult, error) {
+				calls = append(calls, req)
+				return &SendMessageResult{MsgID: int64(5000 + len(calls)), CreatedAt: 1704067212000}, nil
+			}, nil, nil, nil)
+			defer mgr.Shutdown()
+			event := DelegateEventPayload{EventID: "evt-tools", AgentID: 100, OwnerID: 200, SenderID: 200, SessionID: "sess-tools", SessionType: 1, MsgID: 302}
+			mgr.registerPendingEventAck(event, 1)
+			mgr.registerActiveRun(event)
+			mgr.MarkRunClientStreamStarted(event.EventID, 99002)
+			adapter := acpadapter.NewProfile(family)
+			conn := &agentConn{agentID: event.AgentID, ownerID: event.OwnerID, clientID: family, adapter: adapter, adapterID: adapter.AdapterID(), send: make(chan []byte, 64)}
+			send := func(seq int64, id, summary string, failed bool) {
+				card := map[string]any{"summary_text": summary, "tool_call_id": id}
+				if failed {
+					card["is_error"] = true
+				}
+				extra, err := json.Marshal(map[string]any{"channel_data": map[string]any{"grix": map[string]any{"toolExecution": card}}, "agent_api_origin": true})
+				require.NoError(t, err)
+				mgr.handleSendMsg(conn, makePacket(t, protocol.CmdSendMsg, seq, SendMsgPayload{
+					EventID: event.EventID, SessionID: event.SessionID, ClientMsgID: fmt.Sprintf("tool-%d", seq), MsgType: 1, Extra: extra,
+				}))
+			}
+			send(1, "cli-1", "#1 读取文件 · 调用", false)
+			send(2, "cli-2", "#2 读取文件 · 调用", false)
+			send(3, "cli-1", "#1 读取文件 · 调用", false)
+			send(4, "cli-1", "#1 读取文件 · 失败", true)
+			send(5, "cli-1", "#1 读取文件 · 失败", true)
+			require.Len(t, calls, 3)
+			for i, req := range calls {
+				meta, ok := extractToolExecutionPayload(req.Content, nil)
+				require.True(t, ok)
+				assert.Equal(t, i == 2, meta.Failed)
+				assert.Empty(t, meta.DetailText)
+			}
+		})
+	}
 }

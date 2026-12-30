@@ -2306,6 +2306,7 @@
   "system_upgrade_failed": "升级失败：@error",
   "system_upgrade_queued_hint": "已通知后台升级到 @version，connector 会在所有任务空闲后自动重启生效，无需等待。",
   "system_gateway_configure_failed": "Agent已创建，但接入大模型网关失败，请联系管理员核实网关状态",
+  "system_process_on_demand": "进程按需启动",
   "system_process_line_not_started": "进程: 未启动",
   "chat_skill_tab_enabled": "已启用",
   "chat_skill_tab_session": "本会话技能",

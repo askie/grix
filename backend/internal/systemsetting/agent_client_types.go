@@ -28,7 +28,7 @@ var agentClientTypesSettingsCache struct {
 }
 
 // AgentClientTypesSettings stores the deployment-enabled agent client_type list.
-// Empty Enabled (or missing system_settings row) means all known types are enabled.
+// Empty Enabled (or missing system_settings row) means all stable types are enabled.
 type AgentClientTypesSettings struct {
 	Enabled []string `json:"enabled"`
 }
@@ -155,7 +155,7 @@ func NormalizeAgentClientTypesSettings(settings AgentClientTypesSettings) AgentC
 
 // IsAgentClientTypeEnabled reports whether clientType may be newly created /
 // selected in this deployment. Empty clientType is treated as enabled (legacy).
-// Missing/empty setting → all known types enabled.
+// Missing/empty setting → all stable types enabled.
 func IsAgentClientTypeEnabled(clientType string) (bool, error) {
 	normalized := model.NormalizeAgentClientType(clientType)
 	if normalized == "" {
@@ -166,7 +166,8 @@ func IsAgentClientTypeEnabled(clientType string) (bool, error) {
 		return false, err
 	}
 	if len(settings.Enabled) == 0 {
-		return model.IsValidAgentClientType(normalized), nil
+		_, optIn := model.LookupCLIProfile(normalized)
+		return !optIn && model.IsValidAgentClientType(normalized), nil
 	}
 	for _, enabled := range settings.Enabled {
 		if enabled == normalized {
@@ -177,7 +178,7 @@ func IsAgentClientTypeEnabled(clientType string) (bool, error) {
 }
 
 // EnabledAgentClientTypeSet returns the set of enabled client types.
-// When the setting is empty/missing, every known non-empty type is returned.
+// When the setting is empty/missing, every stable non-empty type is returned.
 func EnabledAgentClientTypeSet() (map[string]struct{}, error) {
 	settings, err := GetAgentClientTypesSettings()
 	if err != nil {
@@ -187,6 +188,9 @@ func EnabledAgentClientTypeSet() (map[string]struct{}, error) {
 	if len(settings.Enabled) == 0 {
 		out := make(map[string]struct{}, len(known))
 		for _, t := range known {
+			if _, optIn := model.LookupCLIProfile(t); optIn {
+				continue
+			}
 			out[t] = struct{}{}
 		}
 		return out, nil
@@ -200,6 +204,9 @@ func EnabledAgentClientTypeSet() (map[string]struct{}, error) {
 
 // AgentClientTypeDisplayName returns a short UI label for admin/settings.
 func AgentClientTypeDisplayName(clientType string) string {
+	if profile, ok := model.LookupCLIProfile(clientType); ok {
+		return profile.Name
+	}
 	switch model.NormalizeAgentClientType(clientType) {
 	case model.AgentClientTypeCodex:
 		return "Codex"

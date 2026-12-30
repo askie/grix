@@ -18,7 +18,9 @@ import (
 	"github.com/askie/grix/backend/internal/agentadapter/agentcards"
 	"github.com/askie/grix/backend/internal/agentadapter/approvalcards"
 	"github.com/askie/grix/backend/internal/agentadapter/grixcards"
+	"github.com/askie/grix/backend/internal/agentadapter/internal/util"
 	"github.com/askie/grix/backend/internal/grixactions"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
 
@@ -37,28 +39,64 @@ var optionalCapabilities = []string{
 	"thread_v1",
 }
 
-type Adapter struct{}
+type Adapter struct{ family string }
+
+// NewProfile reuses only the Grix wire format. CLI transport stays on the connector.
+func NewProfile(family string) *Adapter { return &Adapter{family: family} }
 
 func NewAdapter() *Adapter { return &Adapter{} }
 
-func (a *Adapter) Family() string    { return Family }
-func (a *Adapter) AdapterID() string { return AdapterID }
+func (a *Adapter) Family() string {
+	if a.family != "" {
+		return a.family
+	}
+	return Family
+}
+func (a *Adapter) AdapterID() string { return a.Family() + "/base" }
 
 func (a *Adapter) Supports(meta agentadapter.AgentClientMeta) bool {
 	family := meta.HostType
 	if family == "" {
 		family = meta.ClientType
 	}
-	return family == Family
+	return family == a.Family() && (a.family == "" || meta.ClientType == a.family)
 }
 
 // AdapterMeta
 
 func (a *Adapter) VersionRange() string           { return "" }
 func (a *Adapter) RequiredCapabilities() []string { return requiredCapabilities }
-func (a *Adapter) OptionalCapabilities() []string { return optionalCapabilities }
+func (a *Adapter) OptionalCapabilities() []string {
+	if a.family != "" {
+		return nil
+	}
+	return optionalCapabilities
+}
 func (a *Adapter) DegradePolicy() agentadapter.DegradePolicy {
 	return agentadapter.DegradeToBasic
+}
+
+// Match only the missing-binding envelope produced by this profile's transport.
+func (a *Adapter) missingWorkspaceCard(raw json.RawMessage) (string, bool) {
+	if a.family == "" {
+		return "", false
+	}
+	profile, ok := model.LookupCLIProfile(a.family)
+	if !ok {
+		return "", false
+	}
+	channel := profile.Provider
+	if channel != "acp" && channel != "zcode" {
+		channel = "oneshot"
+	}
+	binding := util.NestedObject(util.NestedObject(util.DecodeJSONObject(raw), channel), "sessionBinding")
+	if binding["status"] != "missing" || binding["reason"] != "binding_missing" || binding["error_code"] != "session_binding_missing" {
+		return "", false
+	}
+	return agentcards.BuildAgentOpenSessionCardContent(map[string]any{
+		"summary_text": "当前对话还没有打开工作目录。",
+		"detail_text":  "请选择工作目录。校验通过后，" + profile.Name + " 会继续处理刚才的消息。",
+	})
 }
 
 // NormalizeInbound converts an agent's send_msg payload into a normalized event.
@@ -72,7 +110,9 @@ func (a *Adapter) NormalizeInbound(_ context.Context, rawPayload []byte) (*agent
 	extra := cloneRaw(payload.Extra)
 
 	// Handle structured cards (approval, grix, agent cards)
-	if normalizedContent, normalizedExtra, ok := normalizeStructuredInbound(payload); ok {
+	if card, ok := a.missingWorkspaceCard(payload.ChannelData); ok {
+		content = card
+	} else if normalizedContent, normalizedExtra, ok := normalizeStructuredInbound(payload); ok {
 		if payload.Content != "" && !strings.Contains(payload.Content, "grix://card/") {
 			if normalizedContent != "" {
 				content = normalizedContent + "\n\n" + payload.Content

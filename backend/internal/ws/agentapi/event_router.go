@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/askie/grix/backend/internal/agentadapter"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/ws/protocol"
@@ -35,6 +36,13 @@ func (m *Manager) pushDelegateEvent(evt DelegateEventPayload, allowQueue bool) b
 	if evt.OwnerID <= 0 {
 		logger.L.Warnf("reject delegate event with missing owner: agent_id=%d event_type=%s session=%s event_id=%s", evt.AgentID, evt.EventType, evt.SessionID, evt.EventID)
 		return false
+	}
+	// Interceptors can turn replies into local actions before normal dispatch.
+	// Reject non-owner or group messages before interception and offline queuing.
+	if evt.SessionType != 1 || evt.SenderID != evt.OwnerID {
+		if _, restricted := model.LookupCLIProfile(m.resolveDelegateEventFamily(evt.AgentID)); restricted {
+			return false
+		}
 	}
 	// 用户纯文本 /grix 开头：对非白名单 verb 加前导空格转义，
 	// 确保这些命令不会被当作 session control 拦截，而是作为普通消息发给 agent。
@@ -250,6 +258,9 @@ func (m *Manager) dispatchDelegateEvent(conn *agentConn, evt DelegateEventPayloa
 
 func (m *Manager) dispatchDelegateEventWithAttempt(conn *agentConn, evt DelegateEventPayload, attempt int) bool {
 	if conn == nil {
+		return false
+	}
+	if _, restricted := model.LookupCLIProfile(conn.clientType); restricted && (evt.SessionType != 1 || evt.SenderID != conn.ownerID || evt.OwnerID != conn.ownerID || conn.ownerID <= 0) {
 		return false
 	}
 	// Reserve admission under the in-memory drain gate, then release the gate

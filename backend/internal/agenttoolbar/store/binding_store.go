@@ -162,3 +162,24 @@ func UpsertBinding(ctx context.Context, record BindingRecord) error {
 		}),
 	}).Create(&dbRecord).Error
 }
+
+// FinishPendingBinding resolves an app-initiated open only if the connector has
+// not already published a ready card, unbound, or changed the session.
+func FinishPendingBinding(ctx context.Context, record BindingRecord) (bool, error) {
+	if appstore.DB == nil || record.AgentID <= 0 || record.SessionID == "" {
+		return false, nil
+	}
+	data, err := json.Marshal(record.Meta)
+	if err != nil {
+		return false, err
+	}
+	res := appstore.DB.WithContext(ctx).Model(&model.AgentSessionBinding{}).
+		Where("agent_id = ? AND session_id = ? AND provider_key = ? AND status = ? AND worker_status = ?",
+			record.AgentID, record.SessionID, record.ProviderKey, "pending", "pending").
+		Select("binding_id", "cwd", "status", "worker_status", "meta_json", "updated_at").
+		Updates(model.AgentSessionBinding{
+			BindingID: record.BindingID, Cwd: record.Cwd, Status: record.Status,
+			WorkerStatus: record.WorkerStatus, MetaJSON: data,
+		})
+	return res.RowsAffected > 0, res.Error
+}

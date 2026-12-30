@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/grixcard"
 )
 
@@ -35,6 +36,9 @@ func isOwnerVisibilityAdapter(adapterID string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(adapterID))
 	if normalized == "" {
 		return false
+	}
+	if _, ok := model.LookupCLIProfile(strings.SplitN(normalized, "/", 2)[0]); ok {
+		return true
 	}
 	return normalized == "claude" || strings.HasPrefix(normalized, "claude/") ||
 		normalized == "gemini" || strings.HasPrefix(normalized, "gemini/") ||
@@ -119,6 +123,11 @@ func isOwnerVisibilityChannelData(channelData map[string]any) bool {
 	}
 	if hasMissingSessionBinding(asMap(asMap(channelData["gemini"])["sessionBinding"])) {
 		return true
+	}
+	for _, key := range []string{"zcode", "oneshot"} {
+		if hasMissingSessionBinding(asMap(asMap(channelData[key])["sessionBinding"])) {
+			return true
+		}
 	}
 	if hasMissingSessionBinding(asMap(asMap(channelData["acp"])["sessionBinding"])) {
 		return true

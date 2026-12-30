@@ -7,6 +7,7 @@ import (
 
 	tooli18n "github.com/askie/grix/backend/internal/agenttoolbar/i18n"
 	"github.com/askie/grix/backend/internal/grixactions"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
@@ -83,12 +84,20 @@ func (m *Manager) handleSessionControlCommand(evt DelegateEventPayload, config s
 	// it tries local delivery first, then falls back to Redis forwarding to
 	// the node where the agent is actually connected。按发起者 owner 路由到对应连接
 	// （agent 共享多连接物理隔离）。
+	timeoutMs := 15_000
+	if parsed.Verb == "open" {
+		if _, ok := model.LookupCLIProfile(m.resolveDelegateEventFamily(evt.AgentID)); ok {
+			// Allow the connector's 60s cold start plus teardown and transport.
+			timeoutMs = 90_000
+			pending.timeoutMs = timeoutMs
+		}
+	}
 	if m.sendLocalActionWithPendingForOwner(evt.AgentID, evt.OwnerID, protocol.LocalActionPayload{
 		ActionID:   actionID,
 		EventID:    evt.EventID,
 		ActionType: config.actionType,
 		Params:     params,
-		TimeoutMs:  15_000,
+		TimeoutMs:  timeoutMs,
 	}, pending) {
 		return true
 	}

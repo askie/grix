@@ -24,6 +24,7 @@ import (
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/pkg/tailnet"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/systemsetting"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"github.com/gorilla/websocket"
 	"gorm.io/datatypes"
@@ -149,7 +150,8 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clientType := model.NormalizeAgentClientType(authPayload.ClientType)
-	if !model.IsValidAgentClientType(clientType) {
+	_, restrictedHost := model.LookupCLIProfile(authPayload.HostType)
+	if !model.IsValidAgentClientType(clientType) || (restrictedHost && model.NormalizeAgentClientType(authPayload.HostType) != clientType) {
 		sendPacketDirect(wsConn, protocol.Packet{
 			Cmd: "auth_ack",
 			Seq: firstPacket.Seq,
@@ -262,6 +264,15 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if _, ok := model.LookupCLIProfile(clientType); ok {
+		enabled, err := systemsetting.IsAgentClientTypeEnabled(clientType)
+		if !isPrimary || !enabled || err != nil || adapterResult == nil || adapterResult.Degraded || adapterIDStr != clientType+"/base" {
+			sendPacketDirect(wsConn, protocol.Packet{Cmd: "auth_ack", Seq: firstPacket.Seq, Payload: marshalPayload(AuthAckPayload{
+				Code: 10003, Msg: "CLI requires deployment opt-in, primary owner and compatible connector",
+			})})
+			return
+		}
+	}
 	var agentProfile model.Agent
 	if err := store.DB.Select("agent_name", "introduction", "system_prompt").First(&agentProfile, agentID).Error; err != nil {
 		logger.L.Errorf("agent api auth profile load failed: agent_id=%d err=%v", agentID, err)

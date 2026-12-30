@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	tooli18n "github.com/askie/grix/backend/internal/agenttoolbar/i18n"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/notification"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/ws/protocol"
@@ -270,12 +271,24 @@ func (m *Manager) tryHandleExecApprovalCommand(evt DelegateEventPayload) bool {
 		return false
 	}
 
+	action, pending, ok := m.buildExecApprovalReplyAction(evt, parsed)
+	if !ok {
+		if _, restricted := model.LookupCLIProfile(m.resolveDelegateEventFamily(evt.AgentID)); restricted && m.sendFn != nil {
+			m.sendPendingLocalActionReply(pendingLocalAction{
+				actionID: fmt.Sprintf("cli-approval:%s:%d", evt.EventID, evt.MsgID),
+				agentID:  evt.AgentID, ownerID: evt.OwnerID, sessionID: evt.SessionID,
+				threadID: evt.ThreadID, quotedMessageID: evt.MsgID,
+			}, pendingLocalActionReply{
+				content: "Approval unavailable. Check the pending request in the original session.",
+			})
+			return true
+		}
+	}
 	// 主人已裁决：立刻打标记，让还在路上（积压 / 重投）的审批推送不再弹出。
 	notification.MarkApprovalResolved(context.Background(), evt.SessionID, parsed.approvalCommandID)
 	// 主人在 App 里点了审批卡：run 继续跑，锁屏卡片要从"等你"翻回"在跑"。
 	m.resumeLiveActivity(evt.OwnerID, evt.AgentID, evt.SessionID)
 
-	action, pending, ok := m.buildExecApprovalReplyAction(evt, parsed)
 	if !ok {
 		// Swallow the directive so it isn't forwarded to the agent as a user message.
 		// (This can happen in group sessions when the event reaches an agent that
@@ -341,6 +354,20 @@ func (m *Manager) buildExecApprovalReplyAction(evt DelegateEventPayload, parsed 
 
 	// Check if this is a permission approval — route to dedicated action type
 	approvalType := loadApprovalCardType(context.Background(), evt.AgentID, evt.SessionID, parsed.approvalCommandID)
+	// A missing type index must never route an experimental CLI through the
+	// Claude fallback, which collapses single-use and persistent grants.
+	family := ""
+	if conn != nil {
+		family = conn.clientType
+	} else {
+		family = m.resolveDelegateEventFamily(evt.AgentID)
+	}
+	if p, restricted := model.LookupCLIProfile(family); restricted {
+		valid := parsed.decision == "deny" || parsed.decision == "allow-once" || (p.Provider == "acp" && parsed.decision == "allow-always")
+		if !valid || approvalType != "permission" || (p.Provider != "acp" && p.Provider != "zcode") || evt.SessionType != 1 || evt.SenderID != evt.OwnerID {
+			return protocol.LocalActionPayload{}, nil, false
+		}
+	}
 	if approvalType == "permission" {
 		actionType := "permission_approve"
 		permDecision := parsed.decision

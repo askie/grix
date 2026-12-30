@@ -137,6 +137,7 @@ func (m *Manager) handleForwardedLocalActionRequest(req forwardedLocalActionRequ
 		return
 	}
 
+	wait := forwardWait(req.Action)
 	// Channel to capture the local_action_result from the agent.
 	ch := make(chan protocol.LocalActionResultPayload, 1)
 	pending := &pendingLocalAction{
@@ -150,6 +151,9 @@ func (m *Manager) handleForwardedLocalActionRequest(req forwardedLocalActionRequ
 		forwardedResultCh: ch,
 	}
 
+	if wait > forwardedLocalActionTimeout {
+		pending.timeoutMs = int(wait.Milliseconds())
+	}
 	m.storePendingLocalAction(pending)
 
 	// 按发起者 owner 路由到对应连接发送，无对应连接即失败（不回退主连接）。
@@ -167,7 +171,7 @@ func (m *Manager) handleForwardedLocalActionRequest(req forwardedLocalActionRequ
 		req.AgentID, req.Action.ActionID,
 	)
 
-	timer := time.NewTimer(forwardedLocalActionTimeout)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 
 	startWait := time.Now()
@@ -312,4 +316,16 @@ func HandleForwardedLocalActionDispatch(cmd string, payload json.RawMessage) boo
 	}
 
 	return false
+}
+
+func forwardWait(action protocol.LocalActionPayload) time.Duration {
+	cold := action.ActionType == "session_control" && action.Params["verb"] == "open"
+	switch action.ActionType {
+	case "set_model", "set_mode", "set_reasoning_effort":
+		cold = action.TimeoutMs == 90_000
+	}
+	if cold && action.TimeoutMs > int(forwardedLocalActionTimeout.Milliseconds()) {
+		return min(time.Duration(action.TimeoutMs)*time.Millisecond, sessionBindActionTimeout)
+	}
+	return forwardedLocalActionTimeout
 }

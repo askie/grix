@@ -194,6 +194,9 @@ func (s *Server) serve(ln net.Listener) error {
 		zeroclaw.NewAdapter(),
 	}
 
+	for _, p := range model.CLIProfiles() {
+		adapters = append(adapters, acp.NewProfile(p.ID))
+	}
 	// Wrap adapters with logging decorator
 	s.adapterLogMgr = adapterlog.NewManager(adapterlog.ConfigFromEnv())
 	for _, a := range adapters {

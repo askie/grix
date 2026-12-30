@@ -43,7 +43,8 @@ func GetAgentClientTypesAdminView() (*AgentClientTypesAdminView, error) {
 	known := model.KnownAgentClientTypes()
 	items := make([]AgentClientTypeSettingItem, 0, len(known))
 	for _, clientType := range known {
-		enabled := allEnabled
+		_, optIn := model.LookupCLIProfile(clientType)
+		enabled := allEnabled && !optIn
 		if !allEnabled {
 			_, enabled = enabledSet[clientType]
 		}
@@ -55,7 +56,7 @@ func GetAgentClientTypesAdminView() (*AgentClientTypesAdminView, error) {
 	}
 	return &AgentClientTypesAdminView{
 		Items:           items,
-		AllEnabled:      allEnabled,
+		AllEnabled:      allEnabled && len(model.CLIProfiles()) == 0,
 		ConfiguredTypes: configured,
 	}, nil
 }

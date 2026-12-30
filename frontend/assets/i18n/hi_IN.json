@@ -2210,6 +2210,7 @@
   "system_upgrade_failed": "Upgrade failed: @error",
   "system_upgrade_queued_hint": "Notified to upgrade to @version. The connector will restart automatically when all tasks are idle — no need to wait.",
   "system_gateway_configure_failed": "Agent created, but connecting to the LLM gateway failed. Please contact an admin.",
+  "system_process_on_demand": "ज़रूरत पड़ने पर प्रक्रिया शुरू होती है",
   "system_process_line_not_started": "Process: not started",
   "update_downloading": "डाउनलोड हो रहा है...",
   "update_download_retrying": "डाउनलोड विफल। पुनः प्रयास हो रहा है...",

@@ -741,6 +741,7 @@ class _ClientTypeLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    if (meta.manualOnly) return Icon(Icons.terminal, size: size);
     if (!meta.logoAsset.endsWith('.svg')) {
       return Image.asset(
         meta.logoAsset,

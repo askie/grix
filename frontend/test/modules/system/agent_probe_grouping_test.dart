@@ -1,9 +1,48 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grix/modules/system/agent_probe_grouping.dart';
+import 'package:grix/modules/system/agent_client_type_meta.dart';
 import 'package:grix/modules/system/grix_connector_service.dart';
 
 void main() {
   group('agent probe grouping', () {
+    test('manual CLI rows require explicit enablement even for probe hits', () {
+      const hits = [AgentProbeResult(agentName: 'z', clientType: 'zcode')];
+      const installed = [
+        InstalledClientCommand(clientType: 'amp', installed: true),
+      ];
+      expect(kManualAgentClientTypes, hasLength(20));
+      expect(
+        kManualAgentClientTypes.where((m) => m.startsOnDemand),
+        hasLength(6),
+      );
+      expect(systemAgentClientTypeMeta('zcode')?.startsOnDemand, isFalse);
+      expect(buildAgentProbeGroups(hits, installedClients: installed), isEmpty);
+      expect(
+        buildAgentProbeGroups(hits, allowedClientTypes: const []),
+        isEmpty,
+      );
+      final groups = buildAgentProbeGroups(
+        hits,
+        installedClients: installed,
+        includeEmpty: true,
+        allowedClientTypes: kManualAgentClientTypes.map((m) => m.clientType),
+      );
+      expect(groups, hasLength(20));
+      expect(
+        groups.every((g) => g.meta.manualOnly && g.meta.command.isNotEmpty),
+        isTrue,
+      );
+      expect(
+        groups.singleWhere((g) => g.meta.clientType == 'amp').status,
+        'installed',
+      );
+      expect(
+        groups.singleWhere((g) => g.meta.clientType == 'zcode').results,
+        hits,
+      );
+      expect(systemAgentClientTypeMeta('continue')?.command, 'cn');
+      expect(systemAgentClientTypeMeta('rovodev')?.command, 'acli');
+    });
     test('groups only supported system types in metadata order', () {
       const results = [
         AgentProbeResult(agentName: 'qwen-1', clientType: 'qwen'),
@@ -64,9 +103,7 @@ void main() {
         allowedClientTypes: const ['hermes', 'claude'],
       );
 
-      expect(groups.map((group) => group.meta.clientType).toList(), [
-        'claude',
-      ]);
+      expect(groups.map((group) => group.meta.clientType).toList(), ['claude']);
     });
 
     test('includes installed clients without deployed agents', () {

@@ -14,6 +14,7 @@ import (
 	agenttoolbar "github.com/askie/grix/backend/internal/agenttoolbar"
 	tooli18n "github.com/askie/grix/backend/internal/agenttoolbar/i18n"
 	toolstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/agentscope"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/pkg/sessionguard"
@@ -1588,7 +1589,13 @@ func (m *Manager) handleUpdateBindingCard(conn *agentConn, pkt *protocol.Packet)
 	workerStatus := strings.TrimSpace(payload.WorkerStatus)
 
 	// Persist toolbar binding so the agent toolbar becomes visible.
-	m.persistBindingFromCard(conn, sessionID, cwd, workerStatus, payload.Meta)
+	if !m.persistBindingUpdate(conn, sessionID, cwd, workerStatus, payload.Meta, payload.MetadataOnly) {
+		// A stale update must not edit a chat card or undo a newer binding either.
+		conn.sendPayload(protocol.CmdSendAck, pkt.Seq, map[string]any{
+			"session_id": sessionID, "updated": false, "metadata_only": payload.MetadataOnly,
+		})
+		return
+	}
 	// metadata_only 与 hermes 走同一条"只并元数据、不碰绑定卡"的收口。
 	metadataOnly := isHermesConn(conn) || payload.MetadataOnly
 	// stopped + 空 cwd 是连接器 session_control unbind 的解绑终态：清空持久化绑定
@@ -1725,14 +1732,83 @@ func clearUnboundBindingState(agentID int64, sessionID string) {
 // persistBindingFromCard upserts a toolbar binding record from the update_binding_card payload,
 // making the agent toolbar visible for the session.
 func (m *Manager) persistBindingFromCard(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any) {
+	m.persistBindingUpdate(conn, sessionID, cwd, workerStatus, meta, false)
+}
+
+// cli_binding_id is the connector's workspace generation, independent of the
+// provider's native session ID. Keep the retired generation across an unbind so
+// late ready messages cannot resurrect the old session.
+func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, opening, unbind bool) bool {
+	current := toolbarMetaString(record.Meta, "cli_binding_id")
+	incoming := toolbarMetaString(meta, "cli_binding_id")
+	retired := toolbarMetaString(record.Meta, "retired_cli_binding_id")
+	if current != "" && current != incoming || retired != "" && retired == incoming {
+		return false
+	}
+	if unbind {
+		record.Cwd, record.BindingID = "", ""
+		record.Status, record.WorkerStatus = "unbound", "stopped"
+		record.Meta = map[string]any{}
+		if id := firstNonEmpty(current, incoming, retired); id != "" {
+			record.Meta["retired_cli_binding_id"] = id
+		}
+		return true
+	}
+	if !opening && record.Cwd == "" {
+		return false
+	}
+	if opening && record.Cwd == "" {
+		// Also discard legacy projections left behind by older connectors.
+		record.BindingID, record.Meta = "", nil
+		record.Status = "active"
+	}
+	// Explicit empty snapshots are authoritative for these profiles only.
+	for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes", "availableModes", "modes", "models", "availableModels"} {
+		if value, ok := meta[key]; ok && !hasToolbarMetaValue(value) {
+			delete(record.Meta, key)
+		}
+	}
+	return true
+}
+
+func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any, metadataOnly bool) bool {
 	if conn == nil || conn.agentID <= 0 || sessionID == "" {
-		return
+		return false
 	}
 	ctx := context.Background()
 	record, _, _ := toolstore.LoadBinding(ctx, conn.agentID, sessionID)
 	record.AgentID = conn.agentID
 	record.SessionID = sessionID
 	record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
+	if p, ok := model.LookupCLIProfile(conn.clientType); ok {
+		unbind := !metadataOnly && workerStatus == "stopped" && cwd == ""
+		opening := !metadataOnly && cwd != "" && (workerStatus == "ready" || workerStatus == "connected")
+		// The app can supply a symlink path. Only the initial ready card may
+		// replace a pending path with its canonical directory.
+		if metadataOnly && cwd != record.Cwd ||
+			cwd != "" && record.Cwd != "" && record.Cwd != cwd && !(opening && record.Status == "pending") ||
+			!prepareCLIProjection(&record, meta, opening, unbind) {
+			return false
+		}
+		if unbind {
+			meta = nil
+		}
+		if opening || (cwd != "" && workerStatus == "busy") {
+			record.ProviderKey = p.Provider
+			record.BindingID = firstNonEmpty(extractToolbarBindingID(conn, meta), record.BindingID)
+			if record.Meta == nil {
+				record.Meta = map[string]any{}
+			}
+			if opening {
+				record.Status = "active"
+				delete(record.Meta, "error")
+				delete(record.Meta, "requested_cwd")
+			}
+			if record.BindingID != "" {
+				record.Meta["agent_session_id"] = record.BindingID
+			}
+		}
+	}
 	if cwd != "" {
 		record.Cwd = cwd
 	}
@@ -1744,6 +1820,7 @@ func (m *Manager) persistBindingFromCard(conn *agentConn, sessionID, cwd, worker
 	if err := toolstore.UpsertBinding(ctx, record); err != nil {
 		logger.L.Warnf("persist binding from update_binding_card failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
 	}
+	return true
 }
 
 // sendNewBindingCard creates and sends a new binding card message when no existing one is found.
@@ -2161,6 +2238,19 @@ func (m *Manager) handleSendMsg(conn *agentConn, pkt *protocol.Packet) {
 		adapterKey = strings.TrimSpace(conn.clientType)
 	}
 
+	// Assign the same deterministic card identity before either an insert or a retry edit.
+	if strings.Contains(payload.Content, "grix://card/agent_open_session") {
+		payload.Content, _ = ensureOpenSessionCardInstanceID(
+			payload.Content,
+			buildOpenSessionCardInstanceID(
+				conn.agentID,
+				payload.SessionID,
+				firstNonEmpty(strings.TrimSpace(payload.EventID), strings.TrimSpace(payload.ClientMsgID)),
+				payload.QuotedMessageID,
+			),
+		)
+	}
+
 	// If this is a binding card and one already exists for this session,
 	// edit the existing card in-place instead of creating a new message.
 	isBindingCard := isOwnerVisibilityCard(payload.Content, payload.Extra) &&
@@ -2208,18 +2298,6 @@ func (m *Manager) handleSendMsg(conn *agentConn, pkt *protocol.Packet) {
 		})
 		return
 	}
-	if strings.Contains(payload.Content, "grix://card/agent_open_session") {
-		payload.Content, _ = ensureOpenSessionCardInstanceID(
-			payload.Content,
-			buildOpenSessionCardInstanceID(
-				conn.agentID,
-				payload.SessionID,
-				firstNonEmpty(strings.TrimSpace(payload.EventID), strings.TrimSpace(payload.ClientMsgID)),
-				payload.QuotedMessageID,
-			),
-		)
-	}
-
 	cardVisibleTo := ownerVisibleToForAdapterCard(adapterKey, payload.Content, payload.Extra, conn.ownerID)
 	triggerVisibleTo := m.resolveTriggerVisibleTo(payload.EventID, payload.SessionID)
 	visibleTo := mergeVisibleToForSendMsg(cardVisibleTo, triggerVisibleTo)

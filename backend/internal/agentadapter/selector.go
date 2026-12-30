@@ -1,8 +1,10 @@
 package agentadapter
 
 import (
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/ws/protocol"
+	"strings"
 )
 
 // SelectResult holds the outcome of adapter selection for a connection.
@@ -25,6 +27,18 @@ type SelectResult struct {
 //  6. Fall back to the family's most generic adapter with degradation
 //  7. Return nil if no adapter exists for the family
 func SelectByMeta(registry *Registry, meta AgentClientMeta) *SelectResult {
+	// Keep legacy cross-family hints, but never cross the restricted CLI boundary.
+	if _, ok := model.LookupCLIProfile(meta.ClientType); ok {
+		meta.HostType = meta.ClientType
+		meta.AdapterHint = meta.ClientType + "/base"
+	} else {
+		if _, ok := model.LookupCLIProfile(meta.HostType); ok {
+			return nil
+		}
+		if _, ok := model.LookupCLIProfile(strings.SplitN(meta.AdapterHint, "/", 2)[0]); ok {
+			return nil
+		}
+	}
 	if hinted := selectByHint(registry, meta); hinted != nil {
 		return hinted
 	}

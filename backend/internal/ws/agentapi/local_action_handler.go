@@ -21,6 +21,7 @@ import (
 	"github.com/askie/grix/backend/internal/api/service"
 	"github.com/askie/grix/backend/internal/gateway/provisioning"
 	"github.com/askie/grix/backend/internal/geminisession"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/pkg/snowflake"
 	"github.com/askie/grix/backend/internal/ws/protocol"
@@ -603,6 +604,18 @@ type sessionControlReplyConfig struct {
 }
 
 func inferProviderReplyConfig(adapterID string) sessionControlReplyConfig {
+	if p, ok := model.LookupCLIProfile(strings.TrimSuffix(adapterID, "/base")); ok {
+		cfg := sessionControlReplyConfig{providerName: p.Name}
+		switch p.Provider {
+		case "acp":
+			cfg.bindingIDKeys = []string{"acp_session_id", "acpSessionId"}
+		case "zcode":
+			cfg.bindingIDKeys = []string{"zcode_session_id", "zcodeSessionId"}
+		case "amp":
+			cfg.bindingIDKeys = []string{"amp_thread_id", "ampThreadId"}
+		}
+		return cfg
+	}
 	switch adapterID {
 	case "codex/base":
 		return sessionControlReplyConfig{
@@ -721,6 +734,9 @@ func buildSessionControlResultReply(pending *pendingLocalAction, payload protoco
 			// 仅查询类动作（where/status）继续附带工作区详情。
 			normalizedVerb := strings.TrimSpace(verb)
 			if outcome == "where" || outcome == "status" || normalizedVerb == "where" || normalizedVerb == "status" {
+				if binding["onDemand"] == true && workerStatus == "ready" && cwd != "" {
+					workerStatus = tooli18n.T(lang, "worker_on_demand")
+				}
 				cardPayload["detail_text"] = sessionControlDetailText(lang, cwd, workerStatus)
 			}
 		}
@@ -1163,7 +1179,10 @@ func buildToolbarSelectionResultReply(pending *pendingLocalAction, payload proto
 	switch strings.TrimSpace(payload.Status) {
 	case "ok":
 		cardPayload["status"] = "success"
-		if targetLabel != "" {
+		outcome := resultString(localActionResultObject(payload.Result), "outcome")
+		if outcome == "cli_model_set_pending" || outcome == "cli_effort_set_pending" {
+			cardPayload["summary"] = tooli18n.Tf(lang, "cli_setting_saved", localizedType, targetLabel)
+		} else if targetLabel != "" {
 			cardPayload["summary"] = tooli18n.Tf(lang, "switched", localizedType, targetLabel)
 		} else {
 			cardPayload["summary"] = tooli18n.Tf(lang, "switch_ok", localizedType)
@@ -2296,6 +2315,14 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 			meta["effort"] = effort
 		}
 	}
+	// Profile snapshots explicitly clear both aliases when the new model
+	// doesn't expose a level, including on a one-shot argv selection.
+	if _, ok := model.LookupCLIProfile(conn.clientType); ok {
+		if effort, present := result["reasoning_effort"]; present {
+			meta["reasoning_effort"] = effort
+			meta["effort"] = effort
+		}
+	}
 	// 速度档：codex 连接器的 session_context 始终携带 serviceTier 键（null=标准档）。
 	// 键存在即为权威：非空写入；为空归位 default（防切模型/连接器守卫归一后残留旧档位，
 	// 也防把连接器未生效的请求档位当成功持久化）。键不存在（非 codex / 旧插件）时，
@@ -2335,6 +2362,26 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 		meta["available_service_tiers"] = availableServiceTiers
 	}
 	record, _, _ := toolstore.LoadBinding(context.Background(), pending.agentID, pending.sessionID)
+	if p, ok := model.LookupCLIProfile(conn.clientType); ok {
+		outcome := resultString(result, "outcome")
+		opening := outcome == "opened" && resultString(binding, "cwd") != ""
+		if id := firstNonEmpty(resultString(result, "cli_binding_id"), resultString(binding, "cli_binding_id")); id != "" {
+			meta["cli_binding_id"] = id
+		}
+		for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes"} {
+			if v, present := result[key]; present {
+				meta[key] = v
+			}
+		}
+		if !prepareCLIProjection(&record, meta, opening, outcome == "unbound") {
+			return
+		}
+		record.ProviderKey = p.Provider
+		if outcome == "unbound" {
+			// Never merge the retired session or a fallback ID back into this row.
+			binding, meta = nil, nil
+		}
+	}
 	normalizeSettingsStateMeta(meta, record.Meta, time.Now())
 	record.Meta = mergeToolbarMeta(record.Meta, meta)
 	record.AgentID = pending.agentID
@@ -2504,6 +2551,9 @@ func normalizeToolbarProviderAdapterID(conn *agentConn) string {
 
 func normalizeToolbarProviderKey(conn *agentConn) string {
 	adapterID := normalizeToolbarProviderAdapterID(conn)
+	if p, ok := model.LookupCLIProfile(strings.TrimSuffix(adapterID, "/base")); ok {
+		return p.Provider
+	}
 	if idx := strings.IndexByte(adapterID, '/'); idx > 0 {
 		return adapterID[:idx]
 	}

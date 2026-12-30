@@ -238,8 +238,31 @@ func TestAgentAPIInstallGuideCatalog_FiltersByEnabledSetting(t *testing.T) {
 	}
 	// Types without an install guide (e.g. gemini) must still be reported as
 	// enabled so clients keep offering them.
-	if len(full.EnabledClientTypes) != len(model.KnownAgentClientTypes()) {
-		t.Fatalf("unset setting: enabled=%v want all known", full.EnabledClientTypes)
+	if len(full.EnabledClientTypes) != len(model.KnownAgentClientTypes())-len(model.CLIProfiles()) {
+		t.Fatalf("unset setting: enabled=%v want stable types", full.EnabledClientTypes)
+	}
+
+	var requested []string
+	for _, p := range model.CLIProfiles() {
+		if enabled, err := systemsetting.IsAgentClientTypeEnabled(p.ID); err != nil || enabled {
+			t.Fatalf("unexpected default: %s", p.ID)
+		}
+		requested = append(requested, p.ID)
+	}
+	if err := systemsetting.SaveAgentClientTypesSettings(systemsetting.AgentClientTypesSettings{Enabled: requested}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"zh", "en"} {
+		catalog := AgentAPIInstallGuideCatalog(lang)
+		if len(catalog.List) != 20 {
+			t.Fatalf("CLI guide count %d", len(catalog.List))
+		}
+		for _, item := range catalog.List {
+			p, ok := model.LookupCLIProfile(item.Type)
+			if !ok || item.Label != p.Name || !strings.Contains(item.CopyTemplate, p.Command) || !strings.Contains(item.CopyTemplate, `"client_type": "`+p.ID+`"`) {
+				t.Errorf("invalid guide: %s", item.Type)
+			}
+		}
 	}
 
 	if err := systemsetting.SaveAgentClientTypesSettings(systemsetting.AgentClientTypesSettings{

@@ -2212,6 +2212,7 @@
   "system_upgrade_failed": "Upgrade failed: @error",
   "system_upgrade_queued_hint": "Notified to upgrade to @version. The connector will restart automatically when all tasks are idle — no need to wait.",
   "system_gateway_configure_failed": "Agent created, but connecting to the LLM gateway failed. Please contact an admin.",
+  "system_process_on_demand": "필요할 때 프로세스 시작",
   "system_process_line_not_started": "Process: not started",
   "update_downloading": "다운로드 중...",
   "update_download_retrying": "다운로드 실패. 다시 시도 중...",

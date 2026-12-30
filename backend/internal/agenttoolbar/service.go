@@ -40,6 +40,7 @@ import (
 	"github.com/askie/grix/backend/internal/agenttoolbar/resolver"
 	toolruntime "github.com/askie/grix/backend/internal/agenttoolbar/runtime"
 	toolstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
+	"github.com/askie/grix/backend/internal/model"
 	wsprotocol "github.com/askie/grix/backend/internal/ws/protocol"
 )
 
@@ -59,6 +60,9 @@ type Service struct {
 func NewService(deps Dependencies) *Service {
 	reg := registry.New()
 	reg.Register(acp.New())
+	for _, p := range model.CLIProfiles() {
+		reg.Register(acp.ProfilePackage{Profile: p})
+	}
 	reg.Register(agy.New())
 	reg.Register(claude.New())
 	reg.Register(codex.New())

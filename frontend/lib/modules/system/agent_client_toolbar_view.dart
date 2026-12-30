@@ -60,7 +60,9 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
 
   bool _isClientTypeEnabled(String clientType) {
     final enabled = _enabledClientTypes;
-    if (enabled == null) return true;
+    if (enabled == null) {
+      return systemAgentClientTypeMeta(clientType)?.manualOnly != true;
+    }
     return enabled.contains(clientType.trim().toLowerCase());
   }
 
@@ -267,6 +269,8 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
     final subtitle = group.results.isEmpty && group.installedClient != null
         ? (group.installedClient!.installed
               ? 'system_command_installed_agent_zero'.tr
+              : group.meta.manualOnly
+              ? '${group.meta.command} · ${'system_cli_not_installed'.tr}'
               : 'system_not_installed_click_install'.tr)
         : 'system_deployed_probe'.trParams({
             'deployed': '$deployedCount',
@@ -338,7 +342,9 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
         ? ColorFilter.mode(theme.colorScheme.onSurface, BlendMode.srcIn)
         : null;
     final Widget image;
-    if (meta.logoAsset.endsWith('.svg')) {
+    if (meta.manualOnly) {
+      image = Icon(Icons.terminal, size: logoSize);
+    } else if (meta.logoAsset.endsWith('.svg')) {
       // Render SVG at a larger internal size and let FittedBox scale down.
       // macOS Impeller has issues rasterizing complex SVGs at very small
       // pixel sizes; rendering at 96px then scaling avoids that.
@@ -418,7 +424,10 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
               final probeOnly = probes
                   .where((probe) => !_hasAgentNamed(agents, probe.agentName))
                   .toList();
-              final emptyText = installedClient == null
+              final emptyText =
+                  meta.manualOnly && installedClient?.installed != true
+                  ? '${meta.command} · ${'system_cli_not_installed'.tr}'
+                  : installedClient == null
                   ? 'system_no_deployed_agents'.trParams({'label': meta.label})
                   : installedClient.installed
                   ? 'system_installed_no_deployed'.trParams({
@@ -478,6 +487,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
 
               // Show install button if: type enabled AND (no client info OR not installed)
               final showInstallButton =
+                  !meta.manualOnly &&
                   canCreateOrInstall &&
                   (installedClient == null || !installedClient.installed);
 
@@ -673,7 +683,15 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
           'system_process'.trParams({'details': procParts.join(' · ')}),
         );
       } else if (proc.started == false) {
-        lines.add('system_process_line_not_started'.tr);
+        final onDemand =
+            cli?.installed == true &&
+            systemAgentClientTypeMeta(result.clientType)?.startsOnDemand ==
+                true;
+        lines.add(
+          onDemand
+              ? 'system_process_on_demand'.tr
+              : 'system_process_line_not_started'.tr,
+        );
       }
     }
 

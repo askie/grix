@@ -63,6 +63,13 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		return bindError(classifySessionBindCreateError(err), err)
 	}
 	providerKey := normalizeAgentSessionProviderKey(payload.ProviderKey)
+	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
+	if restricted {
+		if payload.AgentSessionID != "" {
+			return bindError("session_import_unsupported", errors.New("CLI history import is unavailable"))
+		}
+		providerKey = profile.Provider
+	}
 	if providerKey == "" {
 		providerKey = normalizeAgentSessionProviderKey(agent.AgentClientType)
 	}
@@ -155,7 +162,7 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		if code == "binding_pending" || code == "timeout" {
 			status = "pending"
 		}
-		_ = bindingstore.UpsertBinding(ctx, bindingstore.BindingRecord{
+		failed := bindingstore.BindingRecord{
 			AgentID:      payload.AgentID,
 			SessionID:    sessionID,
 			ProviderKey:  providerKey,
@@ -168,7 +175,12 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 				"error":            err.Error(),
 				"agent_session_id": payload.AgentSessionID,
 			},
-		})
+		}
+		if restricted {
+			_, _ = bindingstore.FinishPendingBinding(ctx, failed)
+		} else {
+			_ = bindingstore.UpsertBinding(ctx, failed)
+		}
 		if status == "pending" {
 			refreshToolbarAfterBind(ctx, userID, sessionID)
 		}
@@ -199,7 +211,15 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		})
 		return bindError("unsupported", err)
 	}
-	providerKey = sanitizeReportedProviderKey(bindResp.ProviderKey, providerKey, payload.AgentID, sessionID)
+	if restricted {
+		providerKey = profile.Provider
+		if providerKey != "acp" && providerKey != "zcode" {
+			// Single-turn jobs never import or resume a thread on open.
+			bindingID = ""
+		}
+	} else {
+		providerKey = sanitizeReportedProviderKey(bindResp.ProviderKey, providerKey, payload.AgentID, sessionID)
+	}
 	cwd := firstTrimmed(bindResp.Cwd, payload.Cwd)
 	workerStatus := firstTrimmed(bindResp.WorkerStatus, "ready")
 	binding := map[string]interface{}{
@@ -209,12 +229,21 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		"cwd":            cwd,
 		"workerStatus":   workerStatus,
 	}
-	if bindResp.Binding != nil {
+	if !restricted && bindResp.Binding != nil {
 		for k, v := range bindResp.Binding {
 			binding[k] = v
 		}
 	}
-	_ = bindingstore.UpsertBinding(ctx, bindingstore.BindingRecord{
+	// The connector can publish a ready card (including models and modes)
+	// before it returns the open ack. Preserve that metadata.
+	meta := map[string]any{"title": strings.TrimSpace(payload.Title), "agent_session_id": bindingID}
+	if restricted {
+		id, _ := bindResp.Binding["cli_binding_id"].(string)
+		if id != "" {
+			meta["cli_binding_id"] = id
+		}
+	}
+	confirmed := bindingstore.BindingRecord{
 		AgentID:      payload.AgentID,
 		SessionID:    sessionID,
 		ProviderKey:  providerKey,
@@ -222,11 +251,15 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		Cwd:          cwd,
 		Status:       "active",
 		WorkerStatus: workerStatus,
-		Meta: map[string]any{
-			"title":            strings.TrimSpace(payload.Title),
-			"agent_session_id": bindingID,
-		},
-	})
+		Meta:         meta,
+	}
+	if restricted {
+		if err := confirmCLIAppBinding(ctx, confirmed); err != nil {
+			return bindError("session_create_failed", err)
+		}
+	} else if err := bindingstore.UpsertBinding(ctx, confirmed); err != nil {
+		return bindError("session_create_failed", err)
+	}
 	refreshToolbarAfterBind(ctx, userID, sessionID)
 	return protocol.AgentSessionBindRespPayload{
 		SessionID: sessionID,
@@ -234,6 +267,25 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		Status:    "active",
 		Binding:   binding,
 	}
+}
+
+func confirmCLIAppBinding(ctx context.Context, confirmed bindingstore.BindingRecord) error {
+	written, err := bindingstore.FinishPendingBinding(ctx, confirmed)
+	if err != nil || written {
+		return err
+	}
+	// A ready card may arrive before this reply. Do not replace its model
+	// snapshot, native ID or worker state, even if the path is unchanged.
+	current, found, err := bindingstore.LoadBinding(ctx, confirmed.AgentID, confirmed.SessionID)
+	if err != nil {
+		return err
+	}
+	id, _ := confirmed.Meta["cli_binding_id"].(string)
+	currentID, _ := current.Meta["cli_binding_id"].(string)
+	if !found || current.ProviderKey != confirmed.ProviderKey || current.Cwd != confirmed.Cwd || currentID != id {
+		return errors.New("CLI workspace changed during binding")
+	}
+	return nil
 }
 
 // refreshToolbarAfterBind pushes a fresh agent toolbar snapshot to the user
@@ -292,6 +344,9 @@ func classifySessionBindActionError(err error) string {
 }
 
 func normalizeAgentSessionProviderKey(value string) string {
+	if p, ok := model.LookupCLIProfile(value); ok {
+		return p.Provider
+	}
 	switch model.NormalizeAgentClientType(value) {
 	case model.AgentClientTypeClaude:
 		return "claude"
@@ -387,6 +442,12 @@ func loadOwnedAgentForSessionBind(agentID int64, userID int64) (model.Agent, err
 		return agent, apiservice.ErrMemberAgentUnavailable
 	}
 	return agent, nil
+}
+
+func init() {
+	for _, p := range model.CLIProfiles() {
+		agentSessionBindProviderKeyWhitelist[p.Provider] = true
+	}
 }
 
 // agentSessionBindProviderKeyWhitelist is the exact set of values

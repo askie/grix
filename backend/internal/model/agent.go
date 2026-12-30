@@ -103,6 +103,9 @@ func NormalizeAgentClientType(value string) string {
 // mention-only convention. omp (pi-family) and codebuddy (acp-family) are the
 // same shape and follow the same convention.
 func IsProprietaryAgentClientType(clientType string) bool {
+	if _, ok := LookupCLIProfile(clientType); ok {
+		return true
+	}
 	switch NormalizeAgentClientType(clientType) {
 	case AgentClientTypeClaude, AgentClientTypeCodex, AgentClientTypeGemini, AgentClientTypeQwen, AgentClientTypePi, AgentClientTypeOpenHuman, AgentClientTypeCursor, AgentClientTypeReasonix, AgentClientTypeCodeWhale, AgentClientTypeOpenCode, AgentClientTypeDeveco, AgentClientTypeKiro, AgentClientTypeCopilot, AgentClientTypeAgy, AgentClientTypeKimi, AgentClientTypeDeepSeek, AgentClientTypeQoderCLI, AgentClientTypeQoderCLICN, AgentClientTypeMCode, AgentClientTypeDim, AgentClientTypeTraeCli, AgentClientTypeOmp, AgentClientTypeCodeBuddy, AgentClientTypeGrok, AgentClientTypeQwenPaw, AgentClientTypeZeroClaw, AgentClientTypeACP:
 		return true

@@ -10,8 +10,28 @@ class AgentClientTypeMeta {
     required this.sortOrder,
     this.monochrome = false,
     this.selfContained = false,
-  });
+  }) : manualOnly = false;
 
+  const AgentClientTypeMeta.manual(
+    this.clientType,
+    this.label,
+    this.command,
+    this.sortOrder,
+  ) : logoAsset = '',
+      monochrome = false,
+      selfContained = false,
+      manualOnly = true;
+
+  bool get startsOnDemand => const {
+    'amp',
+    'command-code',
+    'openclaude',
+    'continue',
+    'aider',
+    'rovodev',
+  }.contains(clientType);
+
+  final bool manualOnly;
   final String clientType;
   final String label;
   final String logoAsset;
@@ -232,8 +252,38 @@ const kSystemAgentClientTypes = <AgentClientTypeMeta>[
   ),
 ];
 
+// Manual CLIs require an explicit server allowlist, even when offline.
+const kManualAgentClientTypes = <AgentClientTypeMeta>[
+  AgentClientTypeMeta.manual('kilo', 'Kilo Code', 'kilo', 26),
+  AgentClientTypeMeta.manual('mimo', 'Xiaomi MiMo Code', 'mimo', 27),
+  AgentClientTypeMeta.manual('autohand', 'Autohand Code', 'autohand', 28),
+  AgentClientTypeMeta.manual('vibe', 'Mistral Vibe', 'vibe-acp', 29),
+  AgentClientTypeMeta.manual('goose', 'Goose', 'goose', 30),
+  AgentClientTypeMeta.manual('auggie', 'Augment Auggie', 'auggie', 31),
+  AgentClientTypeMeta.manual('cline', 'Cline CLI', 'cline', 32),
+  AgentClientTypeMeta.manual('devin', 'Devin CLI', 'devin', 33),
+  AgentClientTypeMeta.manual('droid', 'Factory Droid', 'droid', 34),
+  AgentClientTypeMeta.manual('prime-agent', 'Prime Agent', 'prime-agent', 35),
+  AgentClientTypeMeta.manual('jcode', 'Jcode', 'jcode', 36),
+  AgentClientTypeMeta.manual('ante', 'Ante', 'ante', 37),
+  AgentClientTypeMeta.manual('muse', 'Meta Muse', 'muse', 38),
+  AgentClientTypeMeta.manual('zcode', 'Z.ai ZCode', 'zcode', 39),
+  AgentClientTypeMeta.manual('amp', 'Amp', 'amp', 40),
+  AgentClientTypeMeta.manual(
+    'command-code',
+    'Command Code',
+    'command-code',
+    41,
+  ),
+  AgentClientTypeMeta.manual('openclaude', 'OpenClaude', 'openclaude', 42),
+  AgentClientTypeMeta.manual('continue', 'Continue CLI', 'cn', 43),
+  AgentClientTypeMeta.manual('aider', 'Aider', 'aider', 44),
+  AgentClientTypeMeta.manual('rovodev', 'Atlassian Rovo Dev', 'acli', 45),
+];
+
 final Map<String, AgentClientTypeMeta> kSystemAgentClientTypeMetaByType = {
   for (final meta in kSystemAgentClientTypes) meta.clientType: meta,
+  for (final meta in kManualAgentClientTypes) meta.clientType: meta,
 };
 
 AgentClientTypeMeta? systemAgentClientTypeMeta(String rawClientType) {
