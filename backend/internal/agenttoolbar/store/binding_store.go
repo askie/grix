@@ -7,6 +7,8 @@ import (
 
 	"github.com/askie/grix/backend/internal/model"
 	appstore "github.com/askie/grix/backend/internal/store"
+	"gorm.io/datatypes"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -182,4 +184,71 @@ func FinishPendingBinding(ctx context.Context, record BindingRecord) (bool, erro
 			WorkerStatus: record.WorkerStatus, MetaJSON: data,
 		})
 	return res.RowsAffected > 0, res.Error
+}
+
+// ReserveACPImport keeps an existing import intact on retry. The same direct
+// chat can be reused after unbind, so carry the retired generation forward.
+func ReserveACPImport(ctx context.Context, pending BindingRecord) (bool, error) {
+	return changeACPImport(ctx, pending.AgentID, pending.SessionID, true, func(row *BindingRecord) bool {
+		if row.Status == "deleted" || pending.ProviderKey != "acp" || pending.BindingID == "" || pending.Cwd == "" {
+			return false
+		}
+		if row.Cwd != "" {
+			if row.Cwd != pending.Cwd || row.BindingID != pending.BindingID {
+				return false
+			}
+			if row.Status != "failed" {
+				return true
+			}
+		}
+		if pending.Meta == nil {
+			pending.Meta = map[string]any{}
+		}
+		if retired, _ := row.Meta["retired_cli_binding_id"].(string); retired != "" {
+			pending.Meta["retired_cli_binding_id"] = retired
+		}
+		pending.Meta["requires_cli_binding_id"] = true
+		*row = pending
+		return true
+	})
+}
+
+// UpdateACPImport serializes the ready card and the app's open acknowledgement.
+// A late writer must never recreate an unbound row or replace a newer generation.
+func UpdateACPImport(ctx context.Context, agentID int64, sessionID string, change func(*BindingRecord) bool) (bool, error) {
+	return changeACPImport(ctx, agentID, sessionID, false, change)
+}
+
+func changeACPImport(ctx context.Context, agentID int64, sessionID string, reserve bool, change func(*BindingRecord) bool) (bool, error) {
+	if appstore.DB == nil {
+		return false, nil
+	}
+	applied := false
+	err := appstore.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if reserve {
+			initial := model.AgentSessionBinding{AgentID: agentID, SessionID: sessionID, ProviderKey: "acp"}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
+				return err
+			}
+		}
+		var row model.AgentSessionBinding
+		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ? AND session_id = ? AND provider_key = ?", agentID, sessionID, "acp").Limit(1).Find(&row)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		record := bindingRecordFromModel(row)
+		if !reserve && (record.Status == "deleted" || record.Status == "unbound" || record.Cwd == "") || !change(&record) {
+			return nil
+		}
+		data, err := json.Marshal(record.Meta)
+		if err != nil {
+			return err
+		}
+		applied = true
+		return tx.Model(&row).Updates(map[string]any{
+			"status": record.Status, "worker_status": record.WorkerStatus,
+			"meta_json": datatypes.JSON(data), "cwd": record.Cwd, "binding_id": record.BindingID,
+		}).Error
+	})
+	return applied && err == nil, err
 }

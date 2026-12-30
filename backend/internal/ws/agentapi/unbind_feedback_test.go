@@ -216,3 +216,76 @@ func TestSessionControlResult_UnboundClearsBinding(t *testing.T) {
 		t.Fatalf("edit calls=%+v want=0 (unbound 不 push_edit 旧卡)", editCalls)
 	}
 }
+
+func TestDiskACPImportCardGeneration(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	ctx := context.Background()
+	m := &Manager{}
+	conn := &agentConn{agentID: 99, clientType: "kiro"}
+	for _, state := range []string{"pending", "active"} {
+		row := toolstore.BindingRecord{AgentID: 99, SessionID: "chat", ProviderKey: "acp", BindingID: "native", Cwd: "/ws", Status: state, Meta: map[string]any{"title": "test"}}
+		if state == "active" {
+			row.Meta["cli_binding_id"] = "generation"
+		}
+		if err := toolstore.UpsertBinding(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		card := map[string]any{"cli_binding_id": "generation", "acp_session_id": "native", "acp_commands": []any{}}
+		if !m.persistBindingUpdate(conn, "chat", "/ws", "ready", card, false) {
+			t.Fatal("lost ready")
+		}
+		read, _, err := toolstore.LoadBinding(ctx, 99, "chat")
+		if err != nil || read.Meta["acp_commands"] == nil || read.Meta["title"] != "test" || read.Meta["cli_binding_id"] != "generation" {
+			t.Fatal(read, err)
+		}
+		stale := map[string]any{"cli_binding_id": "old", "acp_session_id": "native"}
+		if m.persistBindingUpdate(conn, "chat", "/ws", "ready", stale, false) || m.persistBindingUpdate(conn, "chat", "", "stopped", stale, false) {
+			t.Fatal("accepted stale card")
+		}
+		if !m.persistBindingUpdate(conn, "chat", "", "stopped", card, false) || m.persistBindingUpdate(conn, "chat", "/ws", "ready", card, false) {
+			t.Fatal("resurrected unbound session")
+		}
+	}
+}
+
+func TestACPImportRetryAndRebind(t *testing.T) {
+	defer setupUnbindFeedbackTest(t)()
+	ctx := context.Background()
+	m := &Manager{}
+	conn := &agentConn{agentID: 99, clientType: "kiro"}
+	pending := toolstore.BindingRecord{AgentID: 99, SessionID: "chat", ProviderKey: "acp", BindingID: "native", Cwd: "/ws", Status: "pending", WorkerStatus: "pending"}
+	reserve := func() {
+		t.Helper()
+		if ok, err := toolstore.ReserveACPImport(ctx, pending); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	reserve()
+	old := map[string]any{"cli_binding_id": "old", "acp_session_id": "native", "acp_commands": []any{"review"}}
+	if !m.persistBindingUpdate(conn, "chat", "/ws", "busy", old, false) {
+		t.Fatal("missing card")
+	}
+	reserve()
+	read, _, err := toolstore.LoadBinding(ctx, 99, "chat")
+	if err != nil || read.WorkerStatus != "busy" || read.Meta["acp_commands"] == nil || read.Meta["cli_binding_id"] != "old" {
+		t.Fatal(read, err)
+	}
+	other := pending
+	other.BindingID = "another"
+	if ok, err := toolstore.ReserveACPImport(ctx, other); err != nil || ok {
+		t.Fatal(ok, err)
+	}
+	if !m.persistBindingUpdate(conn, "chat", "", "stopped", old, false) {
+		t.Fatal("unbind failed")
+	}
+	reserve()
+	if m.persistBindingUpdate(conn, "chat", "/ws", "ready", old, false) || m.persistBindingUpdate(conn, "chat", "", "stopped", old, false) {
+		t.Fatal("retired generation accepted after rebind")
+	}
+	current := map[string]any{"cli_binding_id": "current", "acp_session_id": "native", "cwd": "/ws", "outcome": "model_set", "model_id": "B", "acp_commands": []any{}}
+	m.persistToolbarBinding(conn, &pendingLocalAction{agentID: 99, sessionID: "chat", kind: "set_model"}, protocol.LocalActionResultPayload{Status: "ok", Result: current})
+	read, _, err = toolstore.LoadBinding(ctx, 99, "chat")
+	if err != nil || read.Meta["model_id"] != "B" || read.Meta["cli_binding_id"] != "current" || read.Meta["acp_commands"] == nil {
+		t.Fatal(read, err)
+	}
+}

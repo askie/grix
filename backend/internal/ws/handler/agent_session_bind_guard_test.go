@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/askie/grix/backend/internal/agentsync"
+	bindingstore "github.com/askie/grix/backend/internal/agenttoolbar/store"
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/snowflake"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
@@ -82,5 +83,56 @@ func TestSeedImportIntentIfAbsentDoesNotResetExistingState(t *testing.T) {
 	}
 	if state.Status != model.AgentSessionSyncStatusCompleted || state.Cursor != "cursor-end" {
 		t.Fatalf("retry seed must not reset state, got status=%s cursor=%s", state.Status, state.Cursor)
+	}
+}
+
+func TestConfirmACPImportKeepsReadyState(t *testing.T) {
+	db := testutil.NewTestDB()
+	old := store.DB
+	store.DB = db.DB
+	defer func() { store.DB = old; db.Close() }()
+	ctx := context.Background()
+	ack := bindingstore.BindingRecord{AgentID: 42, SessionID: "chat", ProviderKey: "acp", BindingID: "native", Cwd: "/work", Status: "active", WorkerStatus: "ready", Meta: map[string]any{"cli_binding_id": "current", "agent_session_id": "native"}}
+	for _, worker := range []string{"pending", "ready", "busy"} {
+		before := ack
+		before.Status = "pending"
+		before.WorkerStatus = worker
+		before.Meta = map[string]any{"requested_cwd": "/work", "title": "original", "acp_commands": []string{}, "available_models": []string{"A"}}
+		if worker == "busy" {
+			before.Meta["cli_binding_id"] = "current"
+		}
+		if err := bindingstore.UpsertBinding(ctx, before); err != nil {
+			t.Fatal(err)
+		}
+		if err := confirmACPImport(ctx, ack); err != nil {
+			t.Fatal(err)
+		}
+		if err := confirmACPImport(ctx, ack); err != nil {
+			t.Fatal(err)
+		}
+		got, ok, err := bindingstore.LoadBinding(ctx, 42, "chat")
+		if err != nil || !ok || got.Status != "active" || got.Meta["cli_binding_id"] != "current" || got.Meta["acp_commands"] == nil || got.Meta["available_models"] == nil || got.Meta["requested_cwd"] != nil || got.Meta["title"] != "original" || worker == "busy" && got.WorkerStatus != "busy" {
+			t.Fatalf("%+v err=%v", got, err)
+		}
+	}
+	for _, stale := range []string{"cwd", "id", "generation", "unbound"} {
+		row := ack
+		switch stale {
+		case "cwd":
+			row.Cwd = "/other"
+		case "id":
+			row.BindingID = "other"
+		case "generation":
+			row.Meta = map[string]any{"cli_binding_id": "next"}
+		case "unbound":
+			row.Cwd = ""
+			row.Status = "unbound"
+		}
+		if err := bindingstore.UpsertBinding(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		if err := confirmACPImport(ctx, ack); err == nil {
+			t.Fatalf("accepted stale %s", stale)
+		}
 	}
 }

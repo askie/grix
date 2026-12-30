@@ -2224,6 +2224,9 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	// 这几个键一律「键存在就原样塞进 meta」，nil 也塞——空值该沿用旧值还是清空，
 	// 由 mergeToolbarMeta 按 toolbarMetaNullableKeys 统一裁决。若在这里用 != nil
 	// 先滤一道，nullable 名单对这条路径就等于失效（合并那步根本收不到这个键）。
+	if menu, ok := result["acp_commands"]; ok {
+		meta["acp_commands"] = menu
+	}
 	if availableModels, ok := result["available_models"]; ok {
 		meta["available_models"] = availableModels
 	}
@@ -2373,6 +2376,15 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	// 规则由 mergeToolbarMeta 统一裁决，不再在这里单独开一个覆盖口子。
 	if availableServiceTiers, ok := result["available_service_tiers"]; ok {
 		meta["available_service_tiers"] = availableServiceTiers
+	}
+	if model.HasDiskACPHistory(conn.clientType) && resultString(result, "cli_binding_id") != "" {
+		meta["cli_binding_id"] = resultString(result, "cli_binding_id")
+		meta["acp_session_id"] = resultString(result, "acp_session_id")
+		unbound := resultString(result, "outcome") == "unbound"
+		if persistACPImportUpdate(pending.agentID, pending.sessionID, resultString(result, "cwd"), "", meta, unbound) && unbound {
+			deleteBindingCardMsgID(context.Background(), pending.agentID, pending.sessionID)
+		}
+		return
 	}
 	record, _, _ := toolstore.LoadBinding(context.Background(), pending.agentID, pending.sessionID)
 	if p, ok := model.LookupCLIProfile(conn.clientType); ok {

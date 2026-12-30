@@ -416,7 +416,7 @@ func TestCLIHistoryRetainsSnapshotOnCursorRejection(t *testing.T) {
 	}
 	if err := store.DB.Create(&model.AgentSessionBinding{
 		AgentID: ident.AgentID, SessionID: ident.SessionID, ProviderKey: ident.ProviderKey, BindingID: ident.BindingID, Cwd: "/workspace", Status: "active",
-		MetaJSON: []byte(`{"cli_binding_id":"current"}`),
+		MetaJSON: []byte(`{"requires_cli_binding_id":true}`),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -432,6 +432,13 @@ func TestCLIHistoryRetainsSnapshotOnCursorRejection(t *testing.T) {
 	historySyncClientProvider = func() historySyncClient { return client }
 	defer func() { historySyncClientProvider = previous }()
 	n, err := SyncBoundSessionHistory(ctx, ident.OwnerID, ident.SessionID)
+	if err != nil || n != 0 || len(client.cursors) != 0 {
+		t.Fatalf("import before generation: n=%d err=%v cursors=%v", n, err, client.cursors)
+	}
+	if err := store.DB.Model(&model.AgentSessionBinding{}).Where("agent_id = ? AND session_id = ?", ident.AgentID, ident.SessionID).Update("meta_json", `{"requires_cli_binding_id":true,"cli_binding_id":"current"}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	n, err = SyncBoundSessionHistory(ctx, ident.OwnerID, ident.SessionID)
 	if err == nil || n != 1 || len(client.cursors) != 2 {
 		t.Fatalf("unexpected restart n=%d err=%v cursors=%v", n, err, client.cursors)
 	}

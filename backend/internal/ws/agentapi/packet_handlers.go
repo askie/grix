@@ -1604,7 +1604,12 @@ func (m *Manager) handleUpdateBindingCard(conn *agentConn, pkt *protocol.Packet)
 	// 必须在 RefreshSession 之前完成，快照才能反映未绑定态；Hermes 的
 	// metadata-only 上报不涉及绑定卡生命周期，绝不触发解绑清理。
 	if !metadataOnly && workerStatus == "stopped" && cwd == "" {
-		clearUnboundBindingState(conn.agentID, sessionID)
+		if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(payload.Meta, "cli_binding_id") != "" {
+			// The generation was already retired under lock. Do not clear a new bind.
+			deleteBindingCardMsgID(context.Background(), conn.agentID, sessionID)
+		} else {
+			clearUnboundBindingState(conn.agentID, sessionID)
+		}
 	}
 	if svc := agenttoolbar.GetGlobal(); svc != nil && conn.ownerID > 0 {
 		refreshReason := "binding_update"
@@ -1778,9 +1783,42 @@ func acceptCLITaskID(p model.CLIProfile, record toolstore.BindingRecord, incomin
 		record.BindingID == "" || record.BindingID == incoming
 }
 
+// Imported legacy ACP sessions also carry a workspace generation. Their
+// ordinary (non-imported) sessions still use the original, unversioned path.
+func persistACPImportUpdate(agentID int64, sessionID, cwd, status string, meta map[string]any, unbound bool) bool {
+	id := toolbarMetaString(meta, "cli_binding_id")
+	applied, err := toolstore.UpdateACPImport(context.Background(), agentID, sessionID, func(row *toolstore.BindingRecord) bool {
+		current := toolbarMetaString(row.Meta, "cli_binding_id")
+		if id == "" || current != "" && current != id || toolbarMetaString(row.Meta, "retired_cli_binding_id") == id {
+			return false
+		}
+		if unbound {
+			row.Cwd, row.BindingID, row.Status, row.WorkerStatus = "", "", "unbound", "stopped"
+			row.Meta = map[string]any{"retired_cli_binding_id": id}
+			return true
+		}
+		if cwd != row.Cwd || row.BindingID == "" || toolbarMetaString(meta, "acp_session_id") != row.BindingID {
+			return false
+		}
+		if status != "" {
+			row.WorkerStatus = status
+		}
+		normalizeSettingsStateMeta(meta, row.Meta, time.Now())
+		row.Meta = mergeToolbarMeta(row.Meta, meta)
+		return true
+	})
+	if err != nil {
+		logger.L.Warnf("ACP binding update failed agent=%d session=%s err=%v", agentID, sessionID, err)
+	}
+	return applied
+}
+
 func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any, metadataOnly bool) bool {
 	if conn == nil || conn.agentID <= 0 || sessionID == "" {
 		return false
+	}
+	if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(meta, "cli_binding_id") != "" {
+		return persistACPImportUpdate(conn.agentID, sessionID, cwd, workerStatus, meta, !metadataOnly && workerStatus == "stopped" && cwd == "")
 	}
 	ctx := context.Background()
 	record, _, _ := toolstore.LoadBinding(ctx, conn.agentID, sessionID)

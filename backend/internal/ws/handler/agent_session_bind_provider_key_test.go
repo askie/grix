@@ -87,3 +87,22 @@ func TestSanitizeReportedProviderKey(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionBindProviderFromOwnedAgent(t *testing.T) {
+	for brand, expected := range map[string]string{
+		"pi": "pi", "omp": "pi", "codewhale": "codewhale", "opencode": "opencode", "deveco": "deveco",
+		"qwen": "acp", "deepseek": "deepseek-harness", "kilo": "acp", "amp": "amp",
+	} {
+		for _, requested := range []string{"", brand, expected} {
+			if key, ok := sessionBindProvider(brand, requested); !ok || key != expected {
+				t.Errorf("%s requested %q: got %q accepted %v", brand, requested, key, ok)
+			}
+		}
+		if _, ok := sessionBindProvider(brand, "claude"); ok {
+			t.Errorf("%s accepted foreign provider", brand)
+		}
+		if _, ok := sessionBindProvider(brand, "acp"); ok != (expected == "acp") {
+			t.Errorf("%s incorrect ACP routing", brand)
+		}
+	}
+}

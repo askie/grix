@@ -115,6 +115,11 @@ func syncBinding(ctx context.Context, client historySyncClient, ownerID int64, b
 	cursor := strings.TrimSpace(state.Cursor)
 	generation, _ := binding.Meta["cli_binding_id"].(string)
 	if generation == "" {
+		// An import intent may already exist while session/load is still in flight.
+		// Never downgrade these pages to an unversioned import.
+		if binding.Meta["requires_cli_binding_id"] == true {
+			return 0, nil
+		}
 		if err := agentsync.QueueAtCursor(ctx, ident, cursor); err != nil {
 			return 0, err
 		}

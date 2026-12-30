@@ -32,7 +32,6 @@ func HandleAgentSessionBind(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 
 	payload.Cwd = strings.TrimSpace(payload.Cwd)
 	payload.AgentSessionID = strings.TrimSpace(payload.AgentSessionID)
-	payload.ProviderKey = normalizeAgentSessionProviderKey(payload.ProviderKey)
 	if payload.AgentID == 0 || payload.Cwd == "" {
 		conn.SendPayload(protocol.CmdAgentSessionBindResp, pkt.Seq, protocol.AgentSessionBindRespPayload{
 			Error: "agent_id and cwd are required",
@@ -62,23 +61,18 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	if err != nil {
 		return bindError(classifySessionBindCreateError(err), err)
 	}
-	providerKey := normalizeAgentSessionProviderKey(payload.ProviderKey)
+	providerKey, valid := sessionBindProvider(agent.AgentClientType, payload.ProviderKey)
+	if !valid {
+		return bindError("invalid_agent_session", errors.New("session provider does not match agent"))
+	}
 	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
-	if restricted {
-		if payload.AgentSessionID != "" {
-			// Do not create a chat or seed an import from an arbitrary client-supplied ID.
-			sessions, listErr := mgr.SendSessionListActionAndWait(payload.AgentID, userID, "", strconv.FormatInt(userID, 10))
-			if listErr != nil || !listedCLISession(sessions, payload.AgentSessionID, payload.Cwd) {
-				return bindError("session_import_unsupported", errors.New("Select a listed native session in its original workspace"))
-			}
+	acpImport := model.HasDiskACPHistory(agent.AgentClientType) && payload.AgentSessionID != ""
+	if restricted && payload.AgentSessionID != "" {
+		// Do not create a chat or seed an import from an arbitrary client-supplied ID.
+		sessions, listErr := mgr.SendSessionListActionAndWait(payload.AgentID, userID, "", strconv.FormatInt(userID, 10))
+		if listErr != nil || !listedCLISession(sessions, payload.AgentSessionID, payload.Cwd) {
+			return bindError("session_import_unsupported", errors.New("Select a listed native session in its original workspace"))
 		}
-		providerKey = profile.Provider
-	}
-	if providerKey == "" {
-		providerKey = normalizeAgentSessionProviderKey(agent.AgentClientType)
-	}
-	if providerKey == "" {
-		providerKey = "acp"
 	}
 
 	var sessionID string
@@ -93,7 +87,7 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 			// 无条件复用会把用户带进已删除的会话。死会话走新建分支重新导入。
 			candidate := strings.TrimSpace(record.SessionID)
 			if bindSessionAlive(candidate, userID) {
-				if restricted && record.Cwd != payload.Cwd {
+				if (restricted || acpImport) && record.Cwd != payload.Cwd {
 					return bindError("invalid_cwd", errors.New("CLI workspace differs from the existing binding"))
 				}
 				sessionID = candidate
@@ -132,7 +126,13 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 			"agent_session_id": payload.AgentSessionID,
 		},
 	}
-	if err := bindingstore.UpsertBinding(ctx, pending); err != nil {
+	if acpImport {
+		if ok, err := bindingstore.ReserveACPImport(ctx, pending); err != nil {
+			return bindError("session_create_failed", err)
+		} else if !ok {
+			return bindError("invalid_agent_session", errors.New("existing workspace differs from this import"))
+		}
+	} else if err := bindingstore.UpsertBinding(ctx, pending); err != nil {
 		logger.L.Warnf("agent_session_bind: pending upsert failed agent=%d session=%s provider=%s binding=%s err=%v",
 			payload.AgentID, sessionID, providerKey, payload.AgentSessionID, err)
 		if payload.AgentSessionID != "" {
@@ -145,7 +145,6 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 			return bindError("session_create_failed", err)
 		}
 	}
-
 	// 导入已有 provider 会话时显式登记一次性导入意图。这行状态记录是历史同步
 	// 的唯一门禁:没有它的绑定(普通聊天/新建会话)永不导入;它一旦 completed,
 	// 增量同步永久停止,后续轮次由 live 通道负责,避免把 live 消息重复导一遍。
@@ -163,31 +162,39 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	actorID := strconv.FormatInt(userID, 10)
 	// 按请求者 userID 作为 owner 精确路由（agent 共享多连接物理隔离）。
 	bindResp, err := mgr.SendSessionBindActionAndWait(payload.AgentID, userID, sessionID, actorID, payload.Cwd, providerKey, payload.AgentSessionID)
+	recordFailure := func(status string, cause error) {
+		if acpImport {
+			_, _ = bindingstore.UpdateACPImport(ctx, payload.AgentID, sessionID, func(row *bindingstore.BindingRecord) bool {
+				if row.Status != "pending" || row.WorkerStatus != "pending" || row.Cwd != payload.Cwd || row.BindingID != payload.AgentSessionID || row.Meta["cli_binding_id"] != nil {
+					return false
+				}
+				if row.Meta == nil {
+					row.Meta = map[string]any{}
+				}
+				row.Status, row.WorkerStatus = status, status
+				row.Meta["error"] = cause.Error()
+				return true
+			})
+			return
+		}
+		failed := pending
+		failed.SessionID = sessionID
+		failed.Status, failed.WorkerStatus = status, status
+		delete(failed.Meta, "requested_cwd")
+		failed.Meta["error"] = cause.Error()
+		if restricted {
+			_, _ = bindingstore.FinishPendingBinding(ctx, failed)
+		} else {
+			_ = bindingstore.UpsertBinding(ctx, failed)
+		}
+	}
 	if err != nil {
 		code := classifySessionBindActionError(err)
 		status := "failed"
 		if code == "binding_pending" || code == "timeout" {
 			status = "pending"
 		}
-		failed := bindingstore.BindingRecord{
-			AgentID:      payload.AgentID,
-			SessionID:    sessionID,
-			ProviderKey:  providerKey,
-			BindingID:    payload.AgentSessionID,
-			Cwd:          payload.Cwd,
-			Status:       status,
-			WorkerStatus: status,
-			Meta: map[string]any{
-				"title":            strings.TrimSpace(payload.Title),
-				"error":            err.Error(),
-				"agent_session_id": payload.AgentSessionID,
-			},
-		}
-		if restricted {
-			_, _ = bindingstore.FinishPendingBinding(ctx, failed)
-		} else {
-			_ = bindingstore.UpsertBinding(ctx, failed)
-		}
+		recordFailure(status, err)
 		if status == "pending" {
 			refreshToolbarAfterBind(ctx, userID, sessionID)
 		}
@@ -200,28 +207,13 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	}
 
 	bindingID := firstTrimmed(bindResp.BindingID, bindResp.AgentSessionID, payload.AgentSessionID)
+	generation, _ := bindResp.Binding["cli_binding_id"].(string)
 	if payload.AgentSessionID != "" && (bindingID != payload.AgentSessionID ||
-		restricted && (bindResp.AgentSessionID != payload.AgentSessionID || bindResp.Cwd != payload.Cwd || bindResp.ProviderKey != profile.Provider)) {
+		bindResp.ProviderKey != "" && bindResp.ProviderKey != providerKey ||
+		acpImport && strings.TrimSpace(generation) == "" ||
+		(restricted || acpImport) && (bindResp.AgentSessionID != payload.AgentSessionID || bindResp.Cwd != payload.Cwd || bindResp.ProviderKey != providerKey)) {
 		err := errors.New("connector did not confirm requested agent session")
-		failed := bindingstore.BindingRecord{
-			AgentID:      payload.AgentID,
-			SessionID:    sessionID,
-			ProviderKey:  providerKey,
-			BindingID:    payload.AgentSessionID,
-			Cwd:          payload.Cwd,
-			Status:       "failed",
-			WorkerStatus: "failed",
-			Meta: map[string]any{
-				"title":            strings.TrimSpace(payload.Title),
-				"error":            err.Error(),
-				"agent_session_id": payload.AgentSessionID,
-			},
-		}
-		if restricted {
-			_, _ = bindingstore.FinishPendingBinding(ctx, failed)
-		} else {
-			_ = bindingstore.UpsertBinding(ctx, failed)
-		}
+		recordFailure("failed", err)
 		return bindError("unsupported", err)
 	}
 	if restricted {
@@ -250,11 +242,8 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	// The connector can publish a ready card (including models and modes)
 	// before it returns the open ack. Preserve that metadata.
 	meta := map[string]any{"title": strings.TrimSpace(payload.Title), "agent_session_id": bindingID}
-	if restricted {
-		id, _ := bindResp.Binding["cli_binding_id"].(string)
-		if id != "" {
-			meta["cli_binding_id"] = id
-		}
+	if (restricted || acpImport) && generation != "" {
+		meta["cli_binding_id"] = generation
 	}
 	confirmed := bindingstore.BindingRecord{
 		AgentID:      payload.AgentID,
@@ -270,6 +259,10 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		if err := confirmCLIAppBinding(ctx, confirmed); err != nil {
 			return bindError("session_create_failed", err)
 		}
+	} else if acpImport {
+		if err := confirmACPImport(ctx, confirmed); err != nil {
+			return bindError("session_create_failed", err)
+		}
 	} else if err := bindingstore.UpsertBinding(ctx, confirmed); err != nil {
 		return bindError("session_create_failed", err)
 	}
@@ -280,6 +273,43 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		Status:    "active",
 		Binding:   binding,
 	}
+}
+
+func confirmACPImport(ctx context.Context, confirmed bindingstore.BindingRecord) error {
+	applied, err := bindingstore.UpdateACPImport(ctx, confirmed.AgentID, confirmed.SessionID, func(current *bindingstore.BindingRecord) bool {
+		if confirmed.ProviderKey != "acp" || current.BindingID != confirmed.BindingID || current.Cwd != confirmed.Cwd {
+			return false
+		}
+		id, _ := confirmed.Meta["cli_binding_id"].(string)
+		previous, _ := current.Meta["cli_binding_id"].(string)
+		retired, _ := current.Meta["retired_cli_binding_id"].(string)
+		if strings.TrimSpace(id) == "" || previous != "" && previous != id || retired == id {
+			return false
+		}
+		if current.Meta == nil {
+			current.Meta = map[string]any{}
+		}
+		for k, v := range confirmed.Meta {
+			if k == "title" && v == "" {
+				continue
+			}
+			current.Meta[k] = v
+		}
+		delete(current.Meta, "requested_cwd")
+		delete(current.Meta, "error")
+		current.Status = "active"
+		if current.WorkerStatus == "pending" || current.WorkerStatus == "" {
+			current.WorkerStatus = confirmed.WorkerStatus
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return errors.New("ACP workspace changed during binding")
+	}
+	return nil
 }
 
 func confirmCLIAppBinding(ctx context.Context, confirmed bindingstore.BindingRecord) error {
@@ -355,6 +385,14 @@ func classifySessionBindActionError(err error) string {
 			return "session_create_failed"
 		}
 	}
+}
+
+// Flutter omits provider_key. Resolve the provider from the owned agent
+// before creating the chat, seeding import state or dispatching open.
+func sessionBindProvider(brand, requested string) (string, bool) {
+	key := normalizeAgentSessionProviderKey(brand)
+	requested = model.NormalizeAgentClientType(requested)
+	return key, requested == "" || requested == key || requested == model.NormalizeAgentClientType(brand)
 }
 
 func normalizeAgentSessionProviderKey(value string) string {

@@ -185,3 +185,14 @@ type Agent struct {
 }
 
 func (Agent) TableName() string { return "agents" }
+
+// HasDiskACPHistory identifies the legacy brands that import via session/load.
+// Manual CLI profiles have their own binding and discovery contract.
+func HasDiskACPHistory(brand string) bool {
+	switch NormalizeAgentClientType(brand) {
+	case AgentClientTypeGemini, AgentClientTypeQwen, AgentClientTypeKiro, AgentClientTypeKimi,
+		AgentClientTypeCopilot, AgentClientTypeQoderCLI, AgentClientTypeQoderCLICN, AgentClientTypeDim:
+		return true
+	}
+	return false
+}
