@@ -87,6 +87,9 @@ func AgentSlashCommandCreate(userID, agentID int64, req AgentSlashCommandCreateR
 	if ec != nil {
 		return nil, ec
 	}
+	if _, restricted := model.LookupCLIProfile(agent.AgentClientType); restricted {
+		return nil, &errcode.ErrSlashCommandNameInvalid
+	}
 	name := NormalizeAgentSlashCommandName(req.Name)
 	if !agentSlashCommandNamePattern.MatchString(name) {
 		return nil, &errcode.ErrSlashCommandNameInvalid
@@ -156,6 +159,9 @@ func AgentSlashCommandDelete(userID, agentID, commandID int64) *errcode.ErrCode 
 func AgentSlashCommandsForToolbar(ctx context.Context, agentID int64, clientType string) []agentslashcmd.SlashCommand {
 	// 只有注册了内置命令的 client_type 才会有斜杠命令面板（agents/shared.BuildSlashCommandsItem），
 	// 没有面板就没有合并目标；这里直接跳过查询，避免每次工具栏刷新都白跑一次 DB。
+	if _, restricted := model.LookupCLIProfile(clientType); restricted {
+		return nil
+	}
 	if store.DB == nil || agentID <= 0 || len(agentslashcmd.Commands(clientType)) == 0 {
 		return nil
 	}

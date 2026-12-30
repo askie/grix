@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/shared"
@@ -17,7 +18,24 @@ func (p ProfilePackage) Key() string                      { return p.Profile.ID 
 func (p ProfilePackage) Match(ctx core.MatchContext) bool { return ctx.Agent.ClientType == p.Key() }
 
 func (p ProfilePackage) Build(_ context.Context, in core.BuildInput) (toolprotocol.Snapshot, error) {
-	snap := toolprotocol.Snapshot{OmitListSessionsButton: true}
+	enabled := slices.Contains(in.Runtime.Capabilities, "cli_sessions_v1") && in.Runtime.HasLocalAction("session_control")
+	snap := toolprotocol.Snapshot{OmitListSessionsButton: !enabled}
+	if enabled {
+		if item, ok := shared.BuildSlashCommandsItem(p.Key()); ok {
+			for i := range item.Commands {
+				item.Commands[i].Source = "cli"
+			}
+			if p.Profile.Provider == "acp" && !in.Run.HasActiveRun && in.Runtime.Online {
+				for _, name := range []string{"help", "context", "diff", "usage", "compact", "review"} {
+					if cliCommandAvailable(in.Binding.Meta["cli_commands"], name) {
+						item.Commands = append(item.Commands, toolprotocol.CommandItem{ID: "/" + name, Name: "/" + name, Exec: "/" + name, Source: "cli", Description: p.Profile.Name})
+					}
+				}
+			}
+			snap.Items = append(snap.Items, item)
+			snap.Visible = true
+		}
+	}
 	if strings.TrimSpace(in.Binding.Cwd) == "" {
 		return snap, nil
 	}
@@ -146,4 +164,18 @@ func (p ProfilePackage) HandleAction(ctx context.Context, in core.ActionInput) (
 		}
 	}
 	return rejected("invalid_option", "工具栏选项无效"), nil
+}
+
+func cliCommandAvailable(raw any, name string) bool {
+	switch values := raw.(type) {
+	case []string:
+		return slices.Contains(values, name)
+	case []any:
+		for _, value := range values {
+			if value == name {
+				return true
+			}
+		}
+	}
+	return false
 }

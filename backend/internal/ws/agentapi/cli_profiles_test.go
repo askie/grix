@@ -425,3 +425,48 @@ func TestCLIProfileWorkerStatusUpdates(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIHistoryAndCommands(t *testing.T) {
+	for _, p := range model.CLIProfiles() {
+		pkg := toolbar.ProfilePackage{Profile: p}
+		var in core.BuildInput
+		in.Runtime.Online = true
+		in.Runtime.Capabilities = []string{"cli_sessions_v1"}
+		in.Runtime.LocalActions = []string{"session_control"}
+		snap, err := pkg.Build(context.Background(), in)
+		if err != nil || !snap.Visible || snap.OmitListSessionsButton || len(snap.Items) != 1 || len(snap.Items[0].Commands) != 3 {
+			t.Fatal(p.ID, snap, err)
+		}
+		for i, name := range []string{"/status", "/sessions", "/stop"} {
+			c := snap.Items[0].Commands[i]
+			if c.Exec != name || c.Source != "cli" {
+				t.Fatal(p.ID, c)
+			}
+		}
+		in.Binding.Cwd = "/project"
+		in.Binding.Meta = map[string]any{"cli_commands": []any{"review", "review", "shell", "install"}}
+		snap, _ = pkg.Build(context.Background(), in)
+		n := 3
+		if p.Provider == "acp" {
+			n++
+		}
+		if got := snap.Items[0].Commands; len(got) != n || n == 4 && got[3].Exec != "/review" {
+			t.Fatal(p.ID, got)
+		}
+		in.Run.HasActiveRun = true
+		snap, _ = pkg.Build(context.Background(), in)
+		if len(snap.Items[0].Commands) != 3 {
+			t.Fatal(p.ID, snap)
+		}
+	}
+}
+
+func TestCLICommandRemovalOnEmptyUpdate(t *testing.T) {
+	record := toolstore.BindingRecord{Cwd: "/workspace", Meta: map[string]any{"cli_commands": []any{"review"}, "cli_binding_id": "a"}}
+	if prepareCLIProjection(&record, map[string]any{"cli_commands": []any{}, "cli_binding_id": "b"}, false, false) || record.Meta["cli_commands"] == nil {
+		t.Fatal("foreign update")
+	}
+	if !prepareCLIProjection(&record, map[string]any{"cli_commands": []any{}, "cli_binding_id": "a"}, false, false) || record.Meta["cli_commands"] != nil {
+		t.Fatal("stale commands retained")
+	}
+}

@@ -809,6 +809,8 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   void _initCustomCommandPermission() {
     final service = _agentService;
     if (!_isSlashCommandsPanel || service == null) return;
+    // These commands are checked by the connector against the live CLI.
+    if (widget.commands.any((command) => command.source == 'cli')) return;
     _canManageCustomCommands = _resolveCustomCommandPermission(service);
     if (_canManageCustomCommands || service.hasLoaded.value) return;
     service.loadAgents().then((_) {

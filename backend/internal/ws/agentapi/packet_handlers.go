@@ -1763,7 +1763,7 @@ func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, 
 		record.Status = "active"
 	}
 	// Explicit empty snapshots are authoritative for these profiles only.
-	for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes", "availableModes", "modes", "models", "availableModels"} {
+	for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes", "availableModes", "modes", "models", "availableModels", "cli_commands"} {
 		if value, ok := meta[key]; ok && !hasToolbarMetaValue(value) {
 			delete(record.Meta, key)
 		}

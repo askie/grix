@@ -66,7 +66,11 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
 	if restricted {
 		if payload.AgentSessionID != "" {
-			return bindError("session_import_unsupported", errors.New("CLI history import is unavailable"))
+			// Do not create a chat or seed an import from an arbitrary client-supplied ID.
+			sessions, listErr := mgr.SendSessionListActionAndWait(payload.AgentID, userID, "", strconv.FormatInt(userID, 10))
+			if listErr != nil || !listedCLISession(sessions, payload.AgentSessionID, payload.Cwd) {
+				return bindError("session_import_unsupported", errors.New("Select a listed native session in its original workspace"))
+			}
 		}
 		providerKey = profile.Provider
 	}
@@ -89,6 +93,9 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 			// 无条件复用会把用户带进已删除的会话。死会话走新建分支重新导入。
 			candidate := strings.TrimSpace(record.SessionID)
 			if bindSessionAlive(candidate, userID) {
+				if restricted && record.Cwd != payload.Cwd {
+					return bindError("invalid_cwd", errors.New("CLI workspace differs from the existing binding"))
+				}
 				sessionID = candidate
 			} else if err := agentsync.ClearImportArtifacts(ctx, payload.AgentID, providerKey, payload.AgentSessionID, ""); err != nil {
 				// 不清掉死会话的 native 去重行,重新导入会全部被去重挡掉、导入 0 条。
@@ -193,9 +200,10 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	}
 
 	bindingID := firstTrimmed(bindResp.BindingID, bindResp.AgentSessionID, payload.AgentSessionID)
-	if payload.AgentSessionID != "" && bindingID != payload.AgentSessionID {
+	if payload.AgentSessionID != "" && (bindingID != payload.AgentSessionID ||
+		restricted && (bindResp.AgentSessionID != payload.AgentSessionID || bindResp.Cwd != payload.Cwd || bindResp.ProviderKey != profile.Provider)) {
 		err := errors.New("connector did not confirm requested agent session")
-		_ = bindingstore.UpsertBinding(ctx, bindingstore.BindingRecord{
+		failed := bindingstore.BindingRecord{
 			AgentID:      payload.AgentID,
 			SessionID:    sessionID,
 			ProviderKey:  providerKey,
@@ -208,13 +216,18 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 				"error":            err.Error(),
 				"agent_session_id": payload.AgentSessionID,
 			},
-		})
+		}
+		if restricted {
+			_, _ = bindingstore.FinishPendingBinding(ctx, failed)
+		} else {
+			_ = bindingstore.UpsertBinding(ctx, failed)
+		}
 		return bindError("unsupported", err)
 	}
 	if restricted {
 		providerKey = profile.Provider
-		if providerKey != "acp" && providerKey != "zcode" {
-			// Single-turn jobs never import or resume a thread on open.
+		if payload.AgentSessionID == "" && providerKey != "acp" && providerKey != "zcode" {
+			// Opening a workspace alone does not select a native thread.
 			bindingID = ""
 		}
 	} else {
@@ -282,7 +295,8 @@ func confirmCLIAppBinding(ctx context.Context, confirmed bindingstore.BindingRec
 	}
 	id, _ := confirmed.Meta["cli_binding_id"].(string)
 	currentID, _ := current.Meta["cli_binding_id"].(string)
-	if !found || current.ProviderKey != confirmed.ProviderKey || current.Cwd != confirmed.Cwd || currentID != id {
+	if !found || current.ProviderKey != confirmed.ProviderKey || current.Cwd != confirmed.Cwd || currentID != id ||
+		confirmed.BindingID != "" && confirmed.BindingID != current.BindingID {
 		return errors.New("CLI workspace changed during binding")
 	}
 	return nil
@@ -495,4 +509,21 @@ func firstTrimmed(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func listedCLISession(rows []map[string]any, id, cwd string) bool {
+	if id == "" || id == "__continue__" || len(id) > 255 || cwd == "" {
+		return false
+	}
+	found := false
+	for _, row := range rows {
+		if row["agentSessionId"] != id {
+			continue
+		}
+		if found || row["cwd"] != cwd || row["importable"] != true || row["aibotSessionId"] != nil && row["aibotSessionId"] != "" {
+			return false
+		}
+		found = true
+	}
+	return found
 }

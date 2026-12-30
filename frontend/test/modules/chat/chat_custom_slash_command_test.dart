@@ -98,6 +98,7 @@ void main() {
   Future<void> pumpSheet(
     WidgetTester tester, {
     String commandListItemId = 'slash_commands',
+    List<CommandItemModel>? overrideCommands,
   }) async {
     await tester.pumpWidget(
       GetMaterialApp(
@@ -110,7 +111,7 @@ void main() {
               onPressed: () => showChatCommandListSheet(
                 context,
                 title: '',
-                commands: commands,
+                commands: overrideCommands ?? commands,
                 commandListItemId: commandListItemId,
                 agentId: 'agent-1',
                 sessionId: 'session-1',
@@ -142,6 +143,24 @@ void main() {
     );
     // 内置命令不带自定义标记。
     expect(find.text('/clear'), findsOneWidget);
+  });
+
+  testWidgets('实验 CLI 只展示已注册命令，主人也不能添加自定义项', (tester) async {
+    register(ownsAgent: true);
+    await pumpSheet(
+      tester,
+      overrideCommands: const [
+        CommandItemModel(
+          id: '/sessions',
+          name: '/sessions',
+          description: '查看会话',
+          exec: '/sessions',
+          source: 'cli',
+        ),
+      ],
+    );
+    expect(find.text('/sessions'), findsOneWidget);
+    expect(find.byKey(const Key('chat_slash_command_add_entry')), findsNothing);
   });
 
   testWidgets('非主人：没有添加入口，也没有删除按钮', (tester) async {
