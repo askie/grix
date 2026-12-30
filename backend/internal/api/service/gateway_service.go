@@ -216,6 +216,12 @@ var gatewaySupportedAgentClientTypes = map[string]bool{
 	model.AgentClientTypeTraeCli:   true,
 	model.AgentClientTypeOmp:       true,
 	model.AgentClientTypeQwenPaw:   true,
+	"kilo":                         true,
+	"mimo":                         true,
+	"goose":                        true,
+	"openclaude":                   true,
+	"continue":                     true,
+	"aider":                        true,
 }
 
 // gatewayNativeProviderClientTypes 里的类型不走 MITM 接管，而是把网关端点写进 CLI 自己的
@@ -240,6 +246,12 @@ var gatewayNativeProviderClientTypes = map[string]bool{
 	model.AgentClientTypeTraeCli:   true,
 	model.AgentClientTypeOmp:       true,
 	model.AgentClientTypeQwenPaw:   true,
+	"kilo":                         true,
+	"mimo":                         true,
+	"goose":                        true,
+	"openclaude":                   true,
+	"continue":                     true,
+	"aider":                        true,
 }
 
 // GatewayConfigureAgentProviderResp 是"给托管Agent配置Grix中转"的结果。
@@ -284,6 +296,18 @@ func GatewayConfigureAgentProvider(ownerID, agentID int64, anthropicBaseURL, ope
 	relayModel, ec := gatewayConfiguredRelayModel(w.ID, agentID)
 	if ec != nil {
 		return nil, ec
+	}
+	if _, manual := model.LookupCLIProfile(agent.AgentClientType); manual {
+		if relayModel == "" {
+			return nil, &errcode.ErrGatewayRelayModelRequired
+		}
+		servable, ec := servableModels()
+		if ec != nil {
+			return nil, ec
+		}
+		if !servable[relayModel] {
+			return nil, &errcode.ErrGatewayModelNotServable
+		}
 	}
 	directRelay, err := marshalDirectRelayCapability(
 		buildDirectRelayCapability(agent.AgentClientType, relayModel, anthropicBaseURL, openaiBaseURL),

@@ -28,6 +28,25 @@ Dio _mockDio(Response<dynamic> Function(RequestOptions options) responder) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('manual relay profiles require a gateway model', () {
+    expect(GatewayService.autoConfigureOnCreation('qwen'), isTrue);
+    for (final id in [
+      'kilo',
+      'mimo',
+      'goose',
+      'openclaude',
+      'continue',
+      'aider',
+    ]) {
+      expect(GatewayService.supportedClientTypes, contains(id));
+      expect(GatewayService.nativeProviderClientTypes, contains(id));
+      expect(GatewayService.autoConfigureOnCreation(id), isFalse);
+    }
+    for (final id in ['amp', 'droid', 'cline', 'rovodev', 'zcode']) {
+      expect(GatewayService.supportedClientTypes, isNot(contains(id)));
+    }
+  });
+
   setUp(() {
     Get.testMode = true;
     Get.reset();

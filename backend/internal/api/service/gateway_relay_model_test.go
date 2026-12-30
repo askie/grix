@@ -155,3 +155,40 @@ func TestGatewayIssueAgentRelayCredential_RejectsUnservableModel(t *testing.T) {
 		t.Fatalf("expected ErrGatewayModelNotServable, got %+v", ec)
 	}
 }
+
+func TestGatewayManualCLIRelay(t *testing.T) {
+	setupGatewayServiceTest(t)
+	seedGatewayServableModel(t, 910001, "deepseek-flash")
+	eligible := map[string]bool{"kilo": true,
+		"mimo":       true,
+		"goose":      true,
+		"openclaude": true,
+		"continue":   true,
+		"aider":      true}
+	for i, p := range model.CLIProfiles() {
+		id := int64(9101 + i)
+		createTestAgent(t, id, 9100, p.ID)
+		if gatewayNativeProviderClientTypes[p.ID] != eligible[p.ID] || gatewaySupportedAgentClientTypes[p.ID] != eligible[p.ID] {
+			t.Fatalf("unexpected relay support for %s", p.ID)
+		}
+		issue := func(owner int64, modelName string) (*GatewayIssueAgentRelayCredentialResp, *errcode.ErrCode) {
+			return GatewayIssueAgentRelayCredential(owner, id, "", "https://gw/openai/v1", modelName)
+		}
+		if _, ec := issue(9102, "deepseek-flash"); ec == nil || ec.BizCode != errcode.ErrAgentForbidden.BizCode {
+			t.Fatal(p.ID, "wrong owner")
+		}
+		if !eligible[p.ID] {
+			if _, ec := issue(9100, "deepseek-flash"); ec == nil || ec.BizCode != errcode.ErrGatewayUnsupportedClientType.BizCode {
+				t.Fatal(p.ID, "unsupported")
+			}
+			continue
+		}
+		if _, ec := issue(9100, ""); ec == nil || ec.BizCode != errcode.ErrGatewayRelayModelRequired.BizCode {
+			t.Fatal(p.ID, "missing model")
+		}
+		resp, ec := issue(9100, "deepseek-flash")
+		if ec != nil || resp.VirtualKey == "" || resp.RelayModel != "deepseek-flash" || resp.DirectRelay != nil {
+			t.Fatal(p.ID, "native issuance", ec)
+		}
+	}
+}

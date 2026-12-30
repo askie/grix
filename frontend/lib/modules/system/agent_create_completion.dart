@@ -11,7 +11,7 @@ import '../chat/services/chat_route_navigator.dart';
 /// 建完 agent 之后的收尾，桌面端（本机 127 admin API）与手机端（ws 转发到
 /// 目标主机的连接器）唯一共用的一段：
 ///
-/// 1. 支持中转的类型自动接入 Grix 中转（开专属虚拟 Key + 下发配置给 connector），
+/// 1. 已稳定支持中转的类型自动接入 Grix 中转（开专属虚拟 Key + 下发配置给 connector），
 ///    用户不用手填任何供应商网址和 Key；不支持的类型（Gemini/Cursor 等）跳过——
 ///    这些工具绑自己的账号/BYOK，不支持自定义端点。
 /// 2. 让会话列表失效并打开该 agent 的最新会话。
@@ -22,7 +22,7 @@ Future<void> configureAndOpenNewAgent({
   required String agentName,
   required String clientType,
 }) async {
-  if (GatewayService.supportedClientTypes.contains(clientType)) {
+  if (GatewayService.autoConfigureOnCreation(clientType)) {
     final gatewayService = Get.isRegistered<GatewayService>()
         ? Get.find<GatewayService>()
         : Get.put(GatewayService());
