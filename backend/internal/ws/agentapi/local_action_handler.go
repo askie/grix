@@ -2201,7 +2201,7 @@ func (m *Manager) sendGeminiToolbarSelectionStartCard(pending *pendingLocalActio
 }
 
 func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAction, payload protocol.LocalActionResultPayload) {
-	if conn == nil || pending == nil || pending.agentID <= 0 || strings.TrimSpace(pending.sessionID) == "" {
+	if conn == nil || pending == nil || pending.agentID <= 0 || pending.agentID != conn.agentID || strings.TrimSpace(pending.sessionID) == "" {
 		return
 	}
 	if strings.TrimSpace(payload.Status) != "ok" {
@@ -2331,9 +2331,12 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 			meta["effort"] = effort
 		}
 	}
-	// Profile snapshots explicitly clear both aliases when the new model
+	// ACP and profile snapshots explicitly clear both aliases when the new model
 	// doesn't expose a level, including on a one-shot argv selection.
-	if _, ok := model.LookupCLIProfile(conn.clientType); ok {
+	if _, ok := model.LookupCLIProfile(conn.clientType); ok || result["acp_commands"] != nil || model.HasDiskACPHistory(conn.clientType) {
+		if modes, present := result["available_modes"]; present {
+			meta["available_modes"] = modes
+		}
 		if effort, present := result["reasoning_effort"]; present {
 			meta["reasoning_effort"] = effort
 			meta["effort"] = effort
@@ -2377,59 +2380,62 @@ func (m *Manager) persistToolbarBinding(conn *agentConn, pending *pendingLocalAc
 	if availableServiceTiers, ok := result["available_service_tiers"]; ok {
 		meta["available_service_tiers"] = availableServiceTiers
 	}
-	if model.HasDiskACPHistory(conn.clientType) && resultString(result, "cli_binding_id") != "" {
-		meta["cli_binding_id"] = resultString(result, "cli_binding_id")
-		meta["acp_session_id"] = resultString(result, "acp_session_id")
+	if id := firstNonEmpty(resultString(result, "cli_binding_id"), resultString(binding, "cli_binding_id")); model.HasDiskACPHistory(conn.clientType) && id != "" {
+		meta["cli_binding_id"] = id
+		meta["acp_session_id"] = firstNonEmpty(resultString(result, "acp_session_id"), resultString(binding, "acp_session_id"), resultString(binding, "agentSessionId"))
 		unbound := resultString(result, "outcome") == "unbound"
-		if persistACPImportUpdate(pending.agentID, pending.sessionID, resultString(result, "cwd"), "", meta, unbound) && unbound {
+		if persistACPImportUpdate(pending.agentID, pending.sessionID, firstNonEmpty(resultString(result, "cwd"), resultString(binding, "cwd")), firstNonEmpty(resultString(binding, "workerStatus"), resultString(binding, "worker_status")), meta, unbound) && unbound {
 			deleteBindingCardMsgID(context.Background(), pending.agentID, pending.sessionID)
 		}
 		return
 	}
-	record, _, _ := toolstore.LoadBinding(context.Background(), pending.agentID, pending.sessionID)
-	if p, ok := model.LookupCLIProfile(conn.clientType); ok {
-		outcome := resultString(result, "outcome")
-		opening := outcome == "opened" && resultString(binding, "cwd") != ""
-		if id := firstNonEmpty(resultString(result, "cli_binding_id"), resultString(binding, "cli_binding_id")); id != "" {
-			meta["cli_binding_id"] = id
-		}
-		for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes"} {
-			if v, present := result[key]; present {
-				meta[key] = v
+	applied := projectBinding(conn, pending.sessionID, func(record *toolstore.BindingRecord) bool {
+		if p, ok := model.LookupCLIProfile(conn.clientType); ok {
+			outcome := resultString(result, "outcome")
+			opening := outcome == "opened" && resultString(binding, "cwd") != ""
+			if id := firstNonEmpty(resultString(result, "cli_binding_id"), resultString(binding, "cli_binding_id")); id != "" {
+				meta["cli_binding_id"] = id
+			}
+			for _, key := range []string{"model_id", "currentModelId", "mode_id", "currentModeId", "available_modes"} {
+				if v, present := result[key]; present {
+					meta[key] = v
+				}
+			}
+			if cwd := firstNonEmpty(resultString(binding, "cwd"), resultString(result, "cwd")); record.Meta["requires_cli_binding_id"] == true && cwd != "" && cwd != record.Cwd {
+				return false
+			}
+			if !prepareCLIProjection(record, meta, opening, outcome == "unbound") {
+				return false
+			}
+			if outcome != "unbound" && !acceptCLITaskID(p, *record, extractToolbarBindingID(conn, binding)) {
+				return false
+			}
+			record.ProviderKey = p.Provider
+			if outcome == "unbound" {
+				// Never merge the retired session or a fallback ID back into this row.
+				binding, meta = nil, nil
 			}
 		}
-		if !prepareCLIProjection(&record, meta, opening, outcome == "unbound") {
-			return
+		normalizeSettingsStateMeta(meta, record.Meta, time.Now())
+		record.Meta = mergeToolbarMeta(record.Meta, meta)
+		record.AgentID = pending.agentID
+		record.SessionID = pending.sessionID
+		record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
+		record.BindingID = firstNonEmpty(extractToolbarBindingID(conn, binding), record.BindingID)
+		record.Cwd = firstNonEmpty(resultString(binding, "cwd"), record.Cwd)
+		record.Status = firstNonEmpty(resultString(result, "outcome"), record.Status)
+		record.WorkerStatus = firstNonEmpty(
+			resultString(binding, "worker_status"),
+			resultString(binding, "workerStatus"),
+			record.WorkerStatus,
+		)
+		if resultString(result, "outcome") == "unbound" {
+			record.Cwd = ""
 		}
-		if outcome != "unbound" && !acceptCLITaskID(p, record, extractToolbarBindingID(conn, binding)) {
-			return
-		}
-		record.ProviderKey = p.Provider
-		if outcome == "unbound" {
-			// Never merge the retired session or a fallback ID back into this row.
-			binding, meta = nil, nil
-		}
-	}
-	normalizeSettingsStateMeta(meta, record.Meta, time.Now())
-	record.Meta = mergeToolbarMeta(record.Meta, meta)
-	record.AgentID = pending.agentID
-	record.SessionID = pending.sessionID
-	record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
-	record.BindingID = firstNonEmpty(extractToolbarBindingID(conn, binding), record.BindingID)
-	record.Cwd = firstNonEmpty(resultString(binding, "cwd"), record.Cwd)
-	record.Status = firstNonEmpty(resultString(result, "outcome"), record.Status)
-	record.WorkerStatus = firstNonEmpty(
-		resultString(binding, "worker_status"),
-		resultString(binding, "workerStatus"),
-		record.WorkerStatus,
-	)
-	if err := toolstore.UpsertBinding(context.Background(), record); err != nil {
-		logger.L.Warnf("persist toolbar binding failed agent=%d session=%s err=%v", pending.agentID, pending.sessionID, err)
-	}
-	if resultString(result, "outcome") == "unbound" {
-		// 解绑终态：上面的 firstNonEmpty 会保留旧 cwd，统一走共享 helper 清空 cwd
-		// 并删除 binding 卡消息映射（后续 binding-missing 卡发新消息弹气泡）。
-		clearUnboundBindingState(pending.agentID, pending.sessionID)
+		return true
+	})
+	if applied && resultString(result, "outcome") == "unbound" {
+		deleteBindingCardMsgID(context.Background(), pending.agentID, pending.sessionID)
 	}
 }
 

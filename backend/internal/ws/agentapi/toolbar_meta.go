@@ -97,12 +97,26 @@ func mergeToolbarMeta(dst, src map[string]any) map[string]any {
 	if dst == nil {
 		dst = map[string]any{}
 	}
+	// A withdrawn ACP selector must not survive via a cached alias. Keep
+	// unrelated partial updates and explicit offline preferences intact.
+	_, acp := src["acp_commands"]
+	if acp || toolbarMetaString(src, "cli_binding_id") != "" {
+		for _, kind := range []string{"model", "mode"} {
+			key := "available_" + kind + "s"
+			if list, present := src[key]; present && !hasToolbarMetaValue(list) {
+				title := strings.ToUpper(kind[:1]) + kind[1:]
+				for _, alias := range []string{kind + "_id", kind + "Id", "current" + title + "Id", "available" + title + "s", kind + "s", key} {
+					delete(dst, alias)
+				}
+			}
+		}
+	}
 	oldProvider := toolbarMetaString(dst, "provider_id", "providerId")
 	newProvider := toolbarMetaString(src, "provider_id", "providerId")
 	_, hasModels := src["available_models"]
 	for key, value := range src {
 		key = strings.TrimSpace(key)
-		if key == "" {
+		if key == "" || key == "requires_cli_binding_id" || key == "retired_cli_binding_id" || key == "retired_cli_binding_ids" {
 			continue
 		}
 		if isToolbarMetaNullableKey(key) {

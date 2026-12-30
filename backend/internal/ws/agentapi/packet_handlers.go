@@ -1604,7 +1604,7 @@ func (m *Manager) handleUpdateBindingCard(conn *agentConn, pkt *protocol.Packet)
 	// 必须在 RefreshSession 之前完成，快照才能反映未绑定态；Hermes 的
 	// metadata-only 上报不涉及绑定卡生命周期，绝不触发解绑清理。
 	if !metadataOnly && workerStatus == "stopped" && cwd == "" {
-		if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(payload.Meta, "cli_binding_id") != "" {
+		if _, manual := model.LookupCLIProfile(conn.clientType); manual || model.HasDiskACPHistory(conn.clientType) {
 			// The generation was already retired under lock. Do not clear a new bind.
 			deleteBindingCardMsgID(context.Background(), conn.agentID, sessionID)
 		} else {
@@ -1747,16 +1747,11 @@ func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, 
 	current := toolbarMetaString(record.Meta, "cli_binding_id")
 	incoming := toolbarMetaString(meta, "cli_binding_id")
 	retired := toolbarMetaString(record.Meta, "retired_cli_binding_id")
-	if current != "" && current != incoming || retired != "" && retired == incoming {
+	if current != "" && current != incoming || record.Retired(incoming) || incoming == "" && (retired != "" || record.Meta["requires_cli_binding_id"] == true) {
 		return false
 	}
 	if unbind {
-		record.Cwd, record.BindingID = "", ""
-		record.Status, record.WorkerStatus = "unbound", "stopped"
-		record.Meta = map[string]any{}
-		if id := firstNonEmpty(current, incoming, retired); id != "" {
-			record.Meta["retired_cli_binding_id"] = id
-		}
+		record.Retire(firstNonEmpty(current, incoming, retired))
 		return true
 	}
 	if !opening && record.Cwd == "" {
@@ -1764,7 +1759,7 @@ func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, 
 	}
 	if opening && record.Cwd == "" {
 		// Also discard legacy projections left behind by older connectors.
-		record.BindingID, record.Meta = "", nil
+		record.Retire(retired)
 		record.Status = "active"
 	}
 	// Explicit empty snapshots are authoritative for these profiles only.
@@ -1779,6 +1774,9 @@ func prepareCLIProjection(record *toolstore.BindingRecord, meta map[string]any, 
 // Single-turn CLI sessions never switch sources inside a workspace binding.
 // Only an explicit unbind may retire the native thread.
 func acceptCLITaskID(p model.CLIProfile, record toolstore.BindingRecord, incoming string) bool {
+	if record.Meta["requires_cli_binding_id"] == true && record.BindingID != "" && incoming != "" {
+		return record.BindingID == incoming
+	}
 	return p.Provider == "acp" || p.Provider == "zcode" || incoming == "" ||
 		record.BindingID == "" || record.BindingID == incoming
 }
@@ -1789,12 +1787,11 @@ func persistACPImportUpdate(agentID int64, sessionID, cwd, status string, meta m
 	id := toolbarMetaString(meta, "cli_binding_id")
 	applied, err := toolstore.UpdateACPImport(context.Background(), agentID, sessionID, func(row *toolstore.BindingRecord) bool {
 		current := toolbarMetaString(row.Meta, "cli_binding_id")
-		if id == "" || current != "" && current != id || toolbarMetaString(row.Meta, "retired_cli_binding_id") == id {
+		if id == "" || current != "" && current != id || row.Retired(id) {
 			return false
 		}
 		if unbound {
-			row.Cwd, row.BindingID, row.Status, row.WorkerStatus = "", "", "unbound", "stopped"
-			row.Meta = map[string]any{"retired_cli_binding_id": id}
+			row.Retire(id)
 			return true
 		}
 		if cwd != row.Cwd || row.BindingID == "" || toolbarMetaString(meta, "acp_session_id") != row.BindingID {
@@ -1813,6 +1810,35 @@ func persistACPImportUpdate(agentID int64, sessionID, cwd, status string, meta m
 	return applied
 }
 
+// An unversioned result cannot override an imported ACP session, even when
+// it arrived while the user was re-binding the same native session.
+func projectBinding(conn *agentConn, sessionID string, change func(*toolstore.BindingRecord) bool) bool {
+	ctx := context.Background()
+	_, manual := model.LookupCLIProfile(conn.clientType)
+	disk := model.HasDiskACPHistory(conn.clientType)
+	if manual || disk {
+		applied, err := toolstore.ChangeBinding(ctx, conn.agentID, sessionID, true, func(row *toolstore.BindingRecord) bool {
+			if row.Status == "deleted" || disk && (row.Meta["requires_cli_binding_id"] == true || toolbarMetaString(row.Meta, "cli_binding_id", "retired_cli_binding_id") != "") {
+				return false
+			}
+			return change(row)
+		})
+		if err != nil {
+			logger.L.Warnf("binding projection failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
+		}
+		return applied
+	}
+	record, _, err := toolstore.LoadBinding(ctx, conn.agentID, sessionID)
+	if err != nil || !change(&record) {
+		return false
+	}
+	if err := toolstore.UpsertBinding(ctx, record); err != nil {
+		logger.L.Warnf("binding projection failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
+		return false
+	}
+	return true
+}
+
 func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerStatus string, meta map[string]any, metadataOnly bool) bool {
 	if conn == nil || conn.agentID <= 0 || sessionID == "" {
 		return false
@@ -1820,59 +1846,59 @@ func (m *Manager) persistBindingUpdate(conn *agentConn, sessionID, cwd, workerSt
 	if model.HasDiskACPHistory(conn.clientType) && toolbarMetaString(meta, "cli_binding_id") != "" {
 		return persistACPImportUpdate(conn.agentID, sessionID, cwd, workerStatus, meta, !metadataOnly && workerStatus == "stopped" && cwd == "")
 	}
-	ctx := context.Background()
-	record, _, _ := toolstore.LoadBinding(ctx, conn.agentID, sessionID)
-	record.AgentID = conn.agentID
-	record.SessionID = sessionID
-	record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
-	if p, ok := model.LookupCLIProfile(conn.clientType); ok {
-		unbind := !metadataOnly && workerStatus == "stopped" && cwd == ""
-		opening := !metadataOnly && cwd != "" && (workerStatus == "ready" || workerStatus == "connected")
-		// The app can supply a symlink path. Only the initial ready card may
-		// replace a pending path with its canonical directory.
-		if metadataOnly && cwd != record.Cwd ||
-			cwd != "" && record.Cwd != "" && record.Cwd != cwd && !(opening && record.Status == "pending") ||
-			!prepareCLIProjection(&record, meta, opening, unbind) {
-			return false
-		}
-		if unbind {
-			meta = nil
-		}
-		nativeID := extractToolbarBindingID(conn, meta)
-		if !unbind && !acceptCLITaskID(p, record, nativeID) {
-			return false
-		}
-		// A process can discover its thread only after producing its first result.
-		taskReady := metadataOnly && workerStatus == "ready" && nativeID != "" &&
-			p.Provider != "acp" && p.Provider != "zcode" && toolbarMetaString(meta, "cli_binding_id") != ""
-		if opening || (cwd != "" && workerStatus == "busy") || taskReady {
-			record.ProviderKey = p.Provider
-			record.BindingID = firstNonEmpty(nativeID, record.BindingID)
-			if record.Meta == nil {
-				record.Meta = map[string]any{}
+	return projectBinding(conn, sessionID, func(record *toolstore.BindingRecord) bool {
+		record.AgentID = conn.agentID
+		record.SessionID = sessionID
+		record.ProviderKey = firstNonEmpty(record.ProviderKey, normalizeToolbarProviderKey(conn))
+		if p, ok := model.LookupCLIProfile(conn.clientType); ok {
+			unbind := !metadataOnly && workerStatus == "stopped" && cwd == ""
+			opening := !metadataOnly && cwd != "" && (workerStatus == "ready" || workerStatus == "connected")
+			// The app can supply a symlink path. Only the initial ready card may
+			// replace a pending path with its canonical directory.
+			if metadataOnly && cwd != record.Cwd ||
+				cwd != "" && record.Cwd != "" && record.Cwd != cwd && !(opening && record.Status == "pending" && record.Meta["requires_cli_binding_id"] != true) ||
+				!prepareCLIProjection(record, meta, opening, unbind) {
+				return false
 			}
-			if opening {
-				record.Status = "active"
-				delete(record.Meta, "error")
-				delete(record.Meta, "requested_cwd")
+			if unbind {
+				meta = nil
 			}
-			if record.BindingID != "" {
-				record.Meta["agent_session_id"] = record.BindingID
+			nativeID := extractToolbarBindingID(conn, meta)
+			if !unbind && !acceptCLITaskID(p, *record, nativeID) {
+				return false
+			}
+			// A process can discover its thread only after producing its first result.
+			taskReady := metadataOnly && workerStatus == "ready" && nativeID != "" &&
+				p.Provider != "acp" && p.Provider != "zcode" && toolbarMetaString(meta, "cli_binding_id") != ""
+			if opening || (cwd != "" && workerStatus == "busy") || taskReady {
+				record.ProviderKey = p.Provider
+				record.BindingID = firstNonEmpty(nativeID, record.BindingID)
+				if record.Meta == nil {
+					record.Meta = map[string]any{}
+				}
+				if opening {
+					record.Status = "active"
+					delete(record.Meta, "error")
+					delete(record.Meta, "requested_cwd")
+				}
+				if record.BindingID != "" {
+					record.Meta["agent_session_id"] = record.BindingID
+				}
 			}
 		}
-	}
-	if cwd != "" {
-		record.Cwd = cwd
-	}
-	if workerStatus != "" {
-		record.WorkerStatus = workerStatus
-	}
-	normalizeSettingsStateMeta(meta, record.Meta, time.Now())
-	record.Meta = mergeToolbarMeta(record.Meta, meta)
-	if err := toolstore.UpsertBinding(ctx, record); err != nil {
-		logger.L.Warnf("persist binding from update_binding_card failed agent=%d session=%s err=%v", conn.agentID, sessionID, err)
-	}
-	return true
+		if cwd != "" {
+			record.Cwd = cwd
+		}
+		if workerStatus != "" {
+			record.WorkerStatus = workerStatus
+		}
+		normalizeSettingsStateMeta(meta, record.Meta, time.Now())
+		record.Meta = mergeToolbarMeta(record.Meta, meta)
+		if model.HasDiskACPHistory(conn.clientType) && !metadataOnly && workerStatus == "stopped" && cwd == "" {
+			record.Cwd = ""
+		}
+		return true
+	})
 }
 
 // sendNewBindingCard creates and sends a new binding card message when no existing one is found.

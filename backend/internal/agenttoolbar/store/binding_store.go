@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/askie/grix/backend/internal/model"
@@ -133,6 +135,13 @@ func UpsertBinding(ctx context.Context, record BindingRecord) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if record.Status == "pending" && record.WorkerStatus == "pending" && record.BindingID != "" && record.Meta["agent_session_id"] == record.BindingID && (record.ProviderKey == "acp" || manualProvider(record.ProviderKey)) {
+		ok, err := ReserveCLIImport(ctx, record)
+		if err == nil && !ok {
+			return errors.New("CLI reservation changed")
+		}
+		return err
+	}
 	meta := record.Meta
 	if meta == nil {
 		meta = map[string]any{}
@@ -171,26 +180,77 @@ func FinishPendingBinding(ctx context.Context, record BindingRecord) (bool, erro
 	if appstore.DB == nil || record.AgentID <= 0 || record.SessionID == "" {
 		return false, nil
 	}
-	data, err := json.Marshal(record.Meta)
-	if err != nil {
-		return false, err
+	return ChangeBinding(ctx, record.AgentID, record.SessionID, false, func(row *BindingRecord) bool {
+		if row.ProviderKey != record.ProviderKey || row.Status != "pending" || row.WorkerStatus != "pending" {
+			return false
+		}
+		id, _ := record.Meta["cli_binding_id"].(string)
+		if row.Retired(id) || row.Meta["requires_cli_binding_id"] == true && id == "" && record.Status == "active" {
+			return false
+		}
+		if record.Meta == nil {
+			record.Meta = map[string]any{}
+		}
+		carryRetired(&record, row.Meta)
+		*row = record
+		return true
+	})
+}
+
+func manualProvider(provider string) bool {
+	for _, p := range model.CLIProfiles() {
+		if p.Provider == provider {
+			return true
+		}
 	}
-	res := appstore.DB.WithContext(ctx).Model(&model.AgentSessionBinding{}).
-		Where("agent_id = ? AND session_id = ? AND provider_key = ? AND status = ? AND worker_status = ?",
-			record.AgentID, record.SessionID, record.ProviderKey, "pending", "pending").
-		Select("binding_id", "cwd", "status", "worker_status", "meta_json", "updated_at").
-		Updates(model.AgentSessionBinding{
-			BindingID: record.BindingID, Cwd: record.Cwd, Status: record.Status,
-			WorkerStatus: record.WorkerStatus, MetaJSON: data,
-		})
-	return res.RowsAffected > 0, res.Error
+	return false
+}
+
+// Retain every retired ID for this chat, including the singular field used by older servers.
+func (r BindingRecord) Retired(id string) bool {
+	if id == "" {
+		return false
+	}
+	ids, _ := r.Meta["retired_cli_binding_ids"].(map[string]any)
+	return r.Meta["retired_cli_binding_id"] == id || ids[id] == true
+}
+
+func carryRetired(dst *BindingRecord, from map[string]any) {
+	ids, _ := from["retired_cli_binding_ids"].(map[string]any)
+	if last, _ := from["retired_cli_binding_id"].(string); last != "" {
+		if ids == nil {
+			ids = map[string]any{}
+		}
+		ids[last] = true
+		dst.Meta["retired_cli_binding_id"] = last
+	}
+	if len(ids) > 0 {
+		dst.Meta["retired_cli_binding_ids"] = ids
+	}
+}
+
+func (r *BindingRecord) Retire(id string) {
+	old := r.Meta
+	r.Cwd, r.BindingID, r.Status, r.WorkerStatus = "", "", "unbound", "stopped"
+	r.Meta = map[string]any{}
+	carryRetired(r, old)
+	if id != "" {
+		r.Meta["retired_cli_binding_id"] = id
+	}
 }
 
 // ReserveACPImport keeps an existing import intact on retry. The same direct
 // chat can be reused after unbind, so carry the retired generation forward.
 func ReserveACPImport(ctx context.Context, pending BindingRecord) (bool, error) {
-	return changeACPImport(ctx, pending.AgentID, pending.SessionID, true, func(row *BindingRecord) bool {
-		if row.Status == "deleted" || pending.ProviderKey != "acp" || pending.BindingID == "" || pending.Cwd == "" {
+	if pending.ProviderKey != "acp" {
+		return false, nil
+	}
+	return ReserveCLIImport(ctx, pending)
+}
+
+func ReserveCLIImport(ctx context.Context, pending BindingRecord) (bool, error) {
+	return ChangeBinding(ctx, pending.AgentID, pending.SessionID, true, func(row *BindingRecord) bool {
+		if row.Status == "deleted" || row.ProviderKey != "" && row.ProviderKey != pending.ProviderKey || pending.BindingID == "" || pending.Cwd == "" {
 			return false
 		}
 		if row.Cwd != "" {
@@ -204,9 +264,7 @@ func ReserveACPImport(ctx context.Context, pending BindingRecord) (bool, error) 
 		if pending.Meta == nil {
 			pending.Meta = map[string]any{}
 		}
-		if retired, _ := row.Meta["retired_cli_binding_id"].(string); retired != "" {
-			pending.Meta["retired_cli_binding_id"] = retired
-		}
+		carryRetired(&pending, row.Meta)
 		pending.Meta["requires_cli_binding_id"] = true
 		*row = pending
 		return true
@@ -216,29 +274,42 @@ func ReserveACPImport(ctx context.Context, pending BindingRecord) (bool, error) 
 // UpdateACPImport serializes the ready card and the app's open acknowledgement.
 // A late writer must never recreate an unbound row or replace a newer generation.
 func UpdateACPImport(ctx context.Context, agentID int64, sessionID string, change func(*BindingRecord) bool) (bool, error) {
-	return changeACPImport(ctx, agentID, sessionID, false, change)
+	return ChangeBinding(ctx, agentID, sessionID, false, func(row *BindingRecord) bool {
+		return row.ProviderKey == "acp" && row.Status != "deleted" && row.Status != "unbound" && row.Cwd != "" && change(row)
+	})
 }
 
-func changeACPImport(ctx context.Context, agentID int64, sessionID string, reserve bool, change func(*BindingRecord) bool) (bool, error) {
+var errRejected = errors.New("binding change rejected")
+
+// ChangeBinding checks the generation and writes the projection under one row lock.
+// Roll back even a newly inserted placeholder when a packet is rejected.
+func ChangeBinding(ctx context.Context, agentID int64, sessionID string, reserve bool, change func(*BindingRecord) bool) (bool, error) {
 	if appstore.DB == nil {
 		return false, nil
 	}
 	applied := false
 	err := appstore.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if reserve {
-			initial := model.AgentSessionBinding{AgentID: agentID, SessionID: sessionID, ProviderKey: "acp"}
+			initial := model.AgentSessionBinding{AgentID: agentID, SessionID: sessionID}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
 				return err
 			}
 		}
 		var row model.AgentSessionBinding
-		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ? AND session_id = ? AND provider_key = ?", agentID, sessionID, "acp").Limit(1).Find(&row)
+		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ? AND session_id = ?", agentID, sessionID).Limit(1).Find(&row)
 		if result.Error != nil || result.RowsAffected != 1 {
 			return result.Error
 		}
 		record := bindingRecordFromModel(row)
-		if !reserve && (record.Status == "deleted" || record.Status == "unbound" || record.Cwd == "") || !change(&record) {
-			return nil
+		if !change(&record) {
+			return errRejected
+		}
+		if row.Status == "unbound" && record.Status == "pending" && record.Meta["requires_cli_binding_id"] == true {
+			if retired, _ := record.Meta["retired_cli_binding_id"].(string); retired != "" {
+				if err := resumeCLIImport(tx, record, retired); err != nil {
+					return err
+				}
+			}
 		}
 		data, err := json.Marshal(record.Meta)
 		if err != nil {
@@ -246,9 +317,30 @@ func changeACPImport(ctx context.Context, agentID int64, sessionID string, reser
 		}
 		applied = true
 		return tx.Model(&row).Updates(map[string]any{
-			"status": record.Status, "worker_status": record.WorkerStatus,
+			"provider_key": record.ProviderKey, "status": record.Status, "worker_status": record.WorkerStatus,
 			"meta_json": datatypes.JSON(data), "cwd": record.Cwd, "binding_id": record.BindingID,
 		}).Error
 	})
+	if errors.Is(err, errRejected) {
+		return false, nil
+	}
 	return applied && err == nil, err
+}
+
+// Keep the opaque snapshot and offset across a rebind. Only the connector can
+// validate the previous scope and content. Never restart a positional import.
+func resumeCLIImport(tx *gorm.DB, r BindingRecord, previous string) error {
+	var state model.AgentSessionSyncState
+	res := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("agent_id = ? AND session_id = ? AND provider_key = ? AND binding_id = ? AND status <> ? AND cursor <> ?", r.AgentID, r.SessionID, r.ProviderKey, r.BindingID, model.AgentSessionSyncStatusCompleted, "").Limit(1).Find(&state)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return res.Error
+	}
+	if strings.HasPrefix(state.Cursor, "resume:") {
+		return nil
+	}
+	cursor := "resume:" + base64.RawURLEncoding.EncodeToString([]byte(previous)) + ":" + state.Cursor
+	if len(cursor) > 2048 {
+		return errors.New("CLI history resume cursor too long")
+	}
+	return tx.Model(&state).Updates(map[string]any{"cursor": cursor, "status": model.AgentSessionSyncStatusQueued, "last_error": "", "sync_run_id": ""}).Error
 }

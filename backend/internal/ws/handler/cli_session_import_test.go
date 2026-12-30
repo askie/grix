@@ -18,3 +18,15 @@ func TestCLIImportRequiresUniqueListedWorkspace(t *testing.T) {
 		t.Fatal("unadvertised import")
 	}
 }
+
+func TestListedCLIImportRetryRequiresSameChat(t *testing.T) {
+	row := map[string]any{"cwd": "/ws", "aibotSessionId": "chat", "importable": false}
+	rows := []map[string]any{row}
+	if !listedBoundCLI(rows, "chat", "native", "/ws") || listedBoundCLI(rows, "other", "native", "/ws") || listedBoundCLI(rows, "chat", "native", "/other") || listedBoundCLI(append(rows, row), "chat", "native", "/ws") {
+		t.Fatal("incorrect retry scope")
+	}
+	row["agentSessionId"] = "other"
+	if listedBoundCLI(rows, "chat", "native", "/ws") {
+		t.Fatal("foreign native session")
+	}
+}

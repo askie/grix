@@ -67,15 +67,8 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	}
 	profile, restricted := model.LookupCLIProfile(agent.AgentClientType)
 	acpImport := model.HasDiskACPHistory(agent.AgentClientType) && payload.AgentSessionID != ""
-	if restricted && payload.AgentSessionID != "" {
-		// Do not create a chat or seed an import from an arbitrary client-supplied ID.
-		sessions, listErr := mgr.SendSessionListActionAndWait(payload.AgentID, userID, "", strconv.FormatInt(userID, 10))
-		if listErr != nil || !listedCLISession(sessions, payload.AgentSessionID, payload.Cwd) {
-			return bindError("session_import_unsupported", errors.New("Select a listed native session in its original workspace"))
-		}
-	}
-
 	var sessionID string
+	staleImport := false
 	isNew := false
 	if payload.AgentSessionID != "" {
 		record, found, err := bindingstore.LoadBindingByProvider(ctx, payload.AgentID, providerKey, payload.AgentSessionID)
@@ -91,14 +84,24 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 					return bindError("invalid_cwd", errors.New("CLI workspace differs from the existing binding"))
 				}
 				sessionID = candidate
-			} else if err := agentsync.ClearImportArtifacts(ctx, payload.AgentID, providerKey, payload.AgentSessionID, ""); err != nil {
-				// 不清掉死会话的 native 去重行,重新导入会全部被去重挡掉、导入 0 条。
-				logger.L.Warnf("agent_session_bind: clear stale import artifacts failed agent=%d provider=%s binding=%s err=%v",
-					payload.AgentID, providerKey, payload.AgentSessionID, err)
+			} else {
+				staleImport = true
 			}
 		}
 	}
 
+	if restricted && payload.AgentSessionID != "" {
+		sessions, listErr := mgr.SendSessionListActionAndWait(payload.AgentID, userID, "", strconv.FormatInt(userID, 10))
+		if listErr != nil || !listedCLISession(sessions, payload.AgentSessionID, payload.Cwd) && !listedBoundCLI(sessions, sessionID, payload.AgentSessionID, payload.Cwd) {
+			return bindError("session_import_unsupported", errors.New("Select a listed native session in its original workspace"))
+		}
+	}
+	if staleImport {
+		// Validate discovery before clearing the deleted chat's native deduplication rows.
+		if err := agentsync.ClearImportArtifacts(ctx, payload.AgentID, providerKey, payload.AgentSessionID, ""); err != nil {
+			return bindError("session_create_failed", err)
+		}
+	}
 	if sessionID == "" {
 		directSuffix := providerKey + ":new:" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		if payload.AgentSessionID != "" {
@@ -126,8 +129,9 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 			"agent_session_id": payload.AgentSessionID,
 		},
 	}
-	if acpImport {
-		if ok, err := bindingstore.ReserveACPImport(ctx, pending); err != nil {
+	versionedImport := acpImport || restricted && payload.AgentSessionID != ""
+	if versionedImport {
+		if ok, err := bindingstore.ReserveCLIImport(ctx, pending); err != nil {
 			return bindError("session_create_failed", err)
 		} else if !ok {
 			return bindError("invalid_agent_session", errors.New("existing workspace differs from this import"))
@@ -163,9 +167,9 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	// 按请求者 userID 作为 owner 精确路由（agent 共享多连接物理隔离）。
 	bindResp, err := mgr.SendSessionBindActionAndWait(payload.AgentID, userID, sessionID, actorID, payload.Cwd, providerKey, payload.AgentSessionID)
 	recordFailure := func(status string, cause error) {
-		if acpImport {
-			_, _ = bindingstore.UpdateACPImport(ctx, payload.AgentID, sessionID, func(row *bindingstore.BindingRecord) bool {
-				if row.Status != "pending" || row.WorkerStatus != "pending" || row.Cwd != payload.Cwd || row.BindingID != payload.AgentSessionID || row.Meta["cli_binding_id"] != nil {
+		if versionedImport {
+			_, _ = bindingstore.ChangeBinding(ctx, payload.AgentID, sessionID, false, func(row *bindingstore.BindingRecord) bool {
+				if row.ProviderKey != providerKey || row.Status != "pending" || row.WorkerStatus != "pending" || row.Cwd != payload.Cwd || row.BindingID != payload.AgentSessionID || row.Meta["cli_binding_id"] != nil {
 					return false
 				}
 				if row.Meta == nil {
@@ -210,7 +214,7 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 	generation, _ := bindResp.Binding["cli_binding_id"].(string)
 	if payload.AgentSessionID != "" && (bindingID != payload.AgentSessionID ||
 		bindResp.ProviderKey != "" && bindResp.ProviderKey != providerKey ||
-		acpImport && strings.TrimSpace(generation) == "" ||
+		versionedImport && strings.TrimSpace(generation) == "" ||
 		(restricted || acpImport) && (bindResp.AgentSessionID != payload.AgentSessionID || bindResp.Cwd != payload.Cwd || bindResp.ProviderKey != providerKey)) {
 		err := errors.New("connector did not confirm requested agent session")
 		recordFailure("failed", err)
@@ -255,12 +259,12 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 		WorkerStatus: workerStatus,
 		Meta:         meta,
 	}
-	if restricted {
-		if err := confirmCLIAppBinding(ctx, confirmed); err != nil {
+	if versionedImport {
+		if err := confirmACPImport(ctx, confirmed); err != nil {
 			return bindError("session_create_failed", err)
 		}
-	} else if acpImport {
-		if err := confirmACPImport(ctx, confirmed); err != nil {
+	} else if restricted {
+		if err := confirmCLIAppBinding(ctx, confirmed); err != nil {
 			return bindError("session_create_failed", err)
 		}
 	} else if err := bindingstore.UpsertBinding(ctx, confirmed); err != nil {
@@ -276,14 +280,14 @@ func handleAgentSessionBindAsync(userID int64, payload protocol.AgentSessionBind
 }
 
 func confirmACPImport(ctx context.Context, confirmed bindingstore.BindingRecord) error {
-	applied, err := bindingstore.UpdateACPImport(ctx, confirmed.AgentID, confirmed.SessionID, func(current *bindingstore.BindingRecord) bool {
-		if confirmed.ProviderKey != "acp" || current.BindingID != confirmed.BindingID || current.Cwd != confirmed.Cwd {
+	applied, err := bindingstore.ChangeBinding(ctx, confirmed.AgentID, confirmed.SessionID, false, func(current *bindingstore.BindingRecord) bool {
+		if current.Status == "unbound" || current.Status == "deleted" || confirmed.ProviderKey != current.ProviderKey || current.BindingID != confirmed.BindingID || current.Cwd != confirmed.Cwd {
 			return false
 		}
 		id, _ := confirmed.Meta["cli_binding_id"].(string)
 		previous, _ := current.Meta["cli_binding_id"].(string)
-		retired, _ := current.Meta["retired_cli_binding_id"].(string)
-		if strings.TrimSpace(id) == "" || previous != "" && previous != id || retired == id {
+
+		if strings.TrimSpace(id) == "" || previous != "" && previous != id || current.Retired(id) {
 			return false
 		}
 		if current.Meta == nil {
@@ -559,6 +563,28 @@ func listedCLISession(rows []map[string]any, id, cwd string) bool {
 			continue
 		}
 		if found || row["cwd"] != cwd || row["importable"] != true || row["aibotSessionId"] != nil && row["aibotSessionId"] != "" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// A lost open reply can be retried only for the same live, owned chat found
+// by provider and native ID. The connector rechecks the transcript and owner.
+func listedBoundCLI(rows []map[string]any, sessionID, id, cwd string) bool {
+	if sessionID == "" || id == "" || id == "__continue__" || len(id) > 255 || cwd == "" {
+		return false
+	}
+	found := false
+	for _, row := range rows {
+		if row["aibotSessionId"] != sessionID {
+			if row["agentSessionId"] == id {
+				return false
+			}
+			continue
+		}
+		if found || row["cwd"] != cwd || row["importable"] != false || row["agentSessionId"] != nil && row["agentSessionId"] != id {
 			return false
 		}
 		found = true
