@@ -52,6 +52,7 @@ type ImportPageParams struct {
 	SyncIdentity
 	Messages []NativeMessage
 	Cursor   string
+	CLI      *CLIPageCheckpoint
 }
 
 func NewSyncRunID() string {
@@ -204,11 +205,14 @@ func ImportPage(ctx context.Context, params ImportPageParams) (int, error) {
 	if err := validateIdentity(params.SyncIdentity); err != nil {
 		return 0, err
 	}
-	if len(params.Messages) == 0 {
+	if params.CLI != nil && (params.CLI.Generation == "" || params.CLI.NextCursor == "" || (params.CLI.More && params.CLI.NextCursor == params.Cursor)) {
+		return 0, errors.New("invalid CLI history checkpoint")
+	}
+	if len(params.Messages) == 0 && params.CLI == nil {
 		return 0, nil
 	}
 	messages := normalizeMessages(params.Messages)
-	if len(messages) == 0 {
+	if len(messages) == 0 && params.CLI == nil {
 		return 0, nil
 	}
 
@@ -219,6 +223,11 @@ func ImportPage(ctx context.Context, params ImportPageParams) (int, error) {
 			return err
 		}
 
+		if params.CLI != nil {
+			if err := validateCLIBinding(tx, params); err != nil {
+				return err
+			}
+		}
 		var humans []model.SessionMember
 		if err := tx.Where("session_id = ? AND member_type = 1", params.SessionID).Find(&humans).Error; err != nil {
 			return err
@@ -347,9 +356,15 @@ func ImportPage(ctx context.Context, params ImportPageParams) (int, error) {
 			}
 		}
 		_, err := syncstream.AppendTx(tx, append(syncstream.MessageDeliveryEvents(deliveries...), sessionOnly...))
+		if err == nil && params.CLI != nil {
+			err = commitCLIPage(tx, params, imported)
+		}
 		return err
 	})
-	if err == nil && imported > 0 {
+	if err != nil {
+		return 0, err
+	}
+	if imported > 0 {
 		syncstream.NotifyDirty(affectedUserIDs...)
 	}
 	return imported, err

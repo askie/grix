@@ -394,3 +394,58 @@ func TestSyncBoundSessionHistoryForwardsWhenNoLocalManager(t *testing.T) {
 		t.Fatalf("remote got agents %v, want [8401 8402]", gotAgents)
 	}
 }
+
+func TestCLIHistoryRetainsSnapshotOnCursorRejection(t *testing.T) {
+	db := testutil.NewTestDB()
+	defer db.Close()
+	store.DB, store.RDB = db.DB, nil
+	if err := snowflake.Init(1); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ident := agentsync.SyncIdentity{AgentID: 8100, OwnerID: 7100, SessionID: "cli-history", ProviderKey: "acp", BindingID: "native", SyncRunID: "initial"}
+	now := time.Now().UTC()
+	if err := store.DB.Create(&model.Session{SessionID: ident.SessionID, OwnerID: ident.OwnerID, SessionType: model.SessionTypeDirect}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Create(&[]model.SessionMember{
+		{SessionID: ident.SessionID, MemberID: ident.OwnerID, MemberType: 1, Role: 3, JoinedAt: now, LastActiveAt: now},
+		{SessionID: ident.SessionID, MemberID: ident.AgentID, MemberType: 2, Role: 1, JoinedAt: now, LastActiveAt: now},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DB.Create(&model.AgentSessionBinding{
+		AgentID: ident.AgentID, SessionID: ident.SessionID, ProviderKey: ident.ProviderKey, BindingID: ident.BindingID, Cwd: "/workspace", Status: "active",
+		MetaJSON: []byte(`{"cli_binding_id":"current"}`),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := agentsync.Queue(ctx, ident); err != nil {
+		t.Fatal(err)
+	}
+	client := &fakeHistorySyncClient{responses: []*wsagentapi.SessionHistorySyncResponse{
+		{Messages: []agentsync.NativeMessage{{NativeMessageID: "m1", Role: "user", Content: "first", CreatedAt: now}}, HasMore: true, NextCursor: "snapshot"},
+		{ErrorCode: wsagentapi.SessionHistorySyncErrorInvalidCursor},
+		{Messages: []agentsync.NativeMessage{{NativeMessageID: "m2", Role: "assistant", Content: "foreign", CreatedAt: now}}, NextCursor: "other"},
+	}, errs: []error{nil, &wsagentapi.SessionHistorySyncError{Code: wsagentapi.SessionHistorySyncErrorInvalidCursor}}}
+	previous := historySyncClientProvider
+	historySyncClientProvider = func() historySyncClient { return client }
+	defer func() { historySyncClientProvider = previous }()
+	n, err := SyncBoundSessionHistory(ctx, ident.OwnerID, ident.SessionID)
+	if err == nil || n != 1 || len(client.cursors) != 2 {
+		t.Fatalf("unexpected restart n=%d err=%v cursors=%v", n, err, client.cursors)
+	}
+	state, _, err := agentsync.LoadState(ctx, ident)
+	if err != nil || state.Cursor != "snapshot" || state.Status != model.AgentSessionSyncStatusFailed {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+	client.responses = []*wsagentapi.SessionHistorySyncResponse{{Messages: []agentsync.NativeMessage{{NativeMessageID: "m2", Role: "assistant", Content: "second", CreatedAt: now}}, NextCursor: "eof"}}
+	n, err = SyncBoundSessionHistory(ctx, ident.OwnerID, ident.SessionID)
+	if err != nil || n != 1 || len(client.cursors) != 3 || client.cursors[2] != "snapshot" {
+		t.Fatalf("resume n=%d err=%v cursors=%v", n, err, client.cursors)
+	}
+	state, _, err = agentsync.LoadState(ctx, ident)
+	if err != nil || state.Cursor != "eof" || state.Imported != 2 || state.Status != model.AgentSessionSyncStatusCompleted {
+		t.Fatalf("state=%+v err=%v", state, err)
+	}
+}

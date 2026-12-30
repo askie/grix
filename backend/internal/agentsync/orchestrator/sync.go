@@ -113,15 +113,30 @@ func syncBinding(ctx context.Context, client historySyncClient, ownerID int64, b
 		return 0, err
 	}
 	cursor := strings.TrimSpace(state.Cursor)
-	if err := agentsync.QueueAtCursor(ctx, ident, cursor); err != nil {
-		return 0, err
+	generation, _ := binding.Meta["cli_binding_id"].(string)
+	if generation == "" {
+		if err := agentsync.QueueAtCursor(ctx, ident, cursor); err != nil {
+			return 0, err
+		}
 	}
 
 	totalImported := 0
 	actorID := strconv.FormatInt(ownerID, 10)
+	fail := func(cause error) (int, error) {
+		if generation != "" {
+			return totalImported, errors.Join(cause, agentsync.FailCLIPage(ctx, ident, cursor, cause))
+		}
+		_ = agentsync.MarkFailed(ctx, ident, cursor, totalImported, cause)
+		return totalImported, cause
+	}
 	resetInvalidCursor := false
 	for page := 0; page < historySyncMaxPages; {
-		if err := agentsync.MarkRunning(ctx, ident, cursor); err != nil {
+		if generation != "" {
+			err = agentsync.BeginCLIPage(ctx, ident, cursor)
+		} else {
+			err = agentsync.MarkRunning(ctx, ident, cursor)
+		}
+		if err != nil {
 			return totalImported, err
 		}
 		resp, err := client.SendSessionHistorySyncActionAndWait(
@@ -136,8 +151,16 @@ func syncBinding(ctx context.Context, client historySyncClient, ownerID int64, b
 			historySyncPageLimit,
 			ident.SyncRunID,
 		)
+		if err == nil && resp == nil {
+			err = errors.New("connector returned no history page")
+		}
+		if err == nil && generation != "" && resp.SyncRunID != "" && resp.SyncRunID != ident.SyncRunID {
+			err = errors.New("CLI history response belongs to another sync run")
+		}
 		if err != nil {
-			if !resetInvalidCursor && cursor != "" && isInvalidCursorResponse(resp, err) {
+			// CLI message IDs are positional. Never merge a rewritten
+			// transcript into an already committed prefix by resetting it.
+			if generation == "" && !resetInvalidCursor && cursor != "" && isInvalidCursorResponse(resp, err) {
 				resetInvalidCursor = true
 				cursor = ""
 				if resetErr := agentsync.QueueAtCursor(ctx, ident, cursor); resetErr != nil {
@@ -145,22 +168,27 @@ func syncBinding(ctx context.Context, client historySyncClient, ownerID int64, b
 				}
 				continue
 			}
-			_ = agentsync.MarkFailed(ctx, ident, cursor, totalImported, err)
-			return totalImported, err
+			return fail(err)
 		}
 		page++
-		imported, err := agentsync.ImportPage(ctx, agentsync.ImportPageParams{
-			SyncIdentity: ident,
-			Messages:     resp.Messages,
-			Cursor:       cursor,
-		})
-		totalImported += imported
-		if err != nil {
-			_ = agentsync.MarkFailed(ctx, ident, cursor, totalImported, err)
-			return totalImported, err
-		}
-
 		nextCursor := strings.TrimSpace(resp.NextCursor)
+		params := agentsync.ImportPageParams{SyncIdentity: ident, Messages: resp.Messages, Cursor: cursor}
+		if generation != "" {
+			params.CLI = &agentsync.CLIPageCheckpoint{Generation: generation, NextCursor: nextCursor, More: resp.HasMore}
+		}
+		imported, err := agentsync.ImportPage(ctx, params)
+		if err != nil {
+			return fail(err)
+		}
+		totalImported += imported
+		if params.CLI != nil {
+			// ImportPage committed the cursor and status with the messages.
+			if !resp.HasMore {
+				return totalImported, nil
+			}
+			cursor = nextCursor
+			continue
+		}
 		if nextCursor == "" {
 			nextCursor = cursor
 		}
@@ -171,9 +199,7 @@ func syncBinding(ctx context.Context, client historySyncClient, ownerID int64, b
 			return totalImported, nil
 		}
 		if nextCursor == cursor {
-			err := errors.New("connector returned has_more without advancing history cursor")
-			_ = agentsync.MarkFailed(ctx, ident, cursor, totalImported, err)
-			return totalImported, err
+			return fail(errors.New("connector returned has_more without advancing history cursor"))
 		}
 		cursor = nextCursor
 		if err := agentsync.MarkPartial(ctx, ident, cursor, totalImported); err != nil {

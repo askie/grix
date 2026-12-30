@@ -356,3 +356,53 @@ func TestClearImportArtifactsRemovesOnlyOtherSessions(t *testing.T) {
 		t.Fatalf("other binding rows touched: %d", otherCount)
 	}
 }
+
+func TestCLIPageCheckpointsOnlyCurrentBindingAndRun(t *testing.T) {
+	db, cleanup := setupHistoryImportTest(t)
+	defer cleanup()
+	ctx := context.Background()
+	id := SyncIdentity{AgentID: 8005, OwnerID: 7005, SessionID: "cli-checkpoint", ProviderKey: "continue", BindingID: "native", SyncRunID: "old"}
+	seedBoundAgentSession(t, db, id.OwnerID, id.AgentID, id.SessionID)
+	if err := db.DB.Create(&model.AgentSessionBinding{
+		AgentID: id.AgentID, SessionID: id.SessionID, ProviderKey: id.ProviderKey, BindingID: id.BindingID,
+		Cwd: "/project", Status: "active", MetaJSON: []byte(`{"cli_binding_id":"current"}`),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := Queue(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := BeginCLIPage(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	page := ImportPageParams{SyncIdentity: id, Messages: []NativeMessage{{NativeMessageID: "m1", Role: "user", Content: "first", CreatedAt: time.Now().UTC()}},
+		CLI: &CLIPageCheckpoint{Generation: "retired", NextCursor: "next", More: true}}
+	if n, err := ImportPage(ctx, page); err == nil || n != 0 {
+		t.Fatalf("retired generation accepted n=%d err=%v", n, err)
+	}
+	page.CLI.Generation = "current"
+	id.SyncRunID = "new"
+	if err := BeginCLIPage(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ImportPage(ctx, page); err == nil || n != 0 {
+		t.Fatalf("stale run committed n=%d err=%v", n, err)
+	}
+	for _, table := range []any{&model.AgentNativeMessageImport{}, &model.Message{}, &model.UserInbox{}} {
+		var n int64
+		if err := db.DB.Model(table).Count(&n).Error; err != nil || n != 0 {
+			t.Fatalf("rollback %T count=%d err=%v", table, n, err)
+		}
+	}
+	page.SyncIdentity = id
+	if n, err := ImportPage(ctx, page); err != nil || n != 1 {
+		t.Fatalf("new run n=%d err=%v", n, err)
+	}
+	if err := BeginCLIPage(ctx, id, ""); err == nil {
+		t.Fatal("reused stale cursor")
+	}
+	state, found, err := LoadState(ctx, id)
+	if err != nil || !found || state.Cursor != "next" || state.Imported != 1 || state.Status != model.AgentSessionSyncStatusPartial {
+		t.Fatalf("checkpoint state=%+v err=%v", state, err)
+	}
+}
