@@ -27,6 +27,7 @@ class ChatMarkdownNormalizer {
     'plaintext',
   };
   static const Set<String> _tablePipeAlternatives = {'｜', '¦', '∣'};
+  static final RegExp _tableLinkToken = RegExp(r'\uE000[0-9]+\uE001');
   static const Set<String> _latexFriendlyLanguages = {'latex', 'tex'};
   // Void / paired tags that are safe to keep inside a text run so table-row
   // normalization and later HTML→Markdown rewriting see contiguous content.
@@ -156,6 +157,30 @@ class ChatMarkdownNormalizer {
     final pieces = <String>[];
     final textLikeBuffer = StringBuffer();
 
+    // A link can be the last cell of a row. Flushing at its opening bracket
+    // makes table repair pad the unfinished row with an extra empty cell.
+    // Keep each link opaque so its label and URL survive delimiter rewriting.
+    final tableLinks = <String, String>{};
+    late final reservedTokens = _tableLinkToken
+        .allMatches(normalizedInput)
+        .map((match) => match[0]!)
+        .toSet();
+    var nextToken = 0;
+    var lineEnd = -1;
+    var hasPipe = false;
+
+    bool isOnTableLine(ChatMarkdownSegment segment) {
+      if (segment.start >= lineEnd) {
+        final start = normalizedInput.lastIndexOf('\n', segment.start) + 1;
+        final end = normalizedInput.indexOf('\n', segment.start);
+        lineEnd = end < 0 ? normalizedInput.length : end;
+        hasPipe = _containsTablePipeDelimiter(
+          normalizedInput.substring(start, lineEnd),
+        );
+      }
+      return hasPipe && segment.end <= lineEnd;
+    }
+
     void flushTextLikeBuffer() {
       if (textLikeBuffer.isEmpty) {
         return;
@@ -179,6 +204,18 @@ class ChatMarkdownNormalizer {
           break;
         case ChatMarkdownSegmentType.linkDestination:
         case ChatMarkdownSegmentType.imageDestination:
+          if (isOnTableLine(segment)) {
+            String token;
+            do {
+              token = '\uE000${nextToken++}\uE001';
+            } while (reservedTokens.contains(token));
+            tableLinks[token] = segment.text;
+            textLikeBuffer.write(token);
+            break;
+          }
+          flushTextLikeBuffer();
+          pieces.add(segment.text);
+          break;
         case ChatMarkdownSegmentType.referenceDefinition:
           flushTextLikeBuffer();
           pieces.add(segment.text);
@@ -200,6 +237,12 @@ class ChatMarkdownNormalizer {
     flushTextLikeBuffer();
 
     var fixed = pieces.join();
+    if (tableLinks.isNotEmpty) {
+      fixed = fixed.replaceAllMapped(
+        _tableLinkToken,
+        (match) => tableLinks[match[0]] ?? match[0]!,
+      );
+    }
     fixed = _closeUnclosedFences(fixed);
     fixed = _closeUnbalancedTextMarkers(fixed);
 

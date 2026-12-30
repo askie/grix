@@ -523,6 +523,39 @@ $$''';
     expect(result.text, contains('| ok | done |'));
   });
 
+  test('repairs full-width table rows without rewriting links or images', () {
+    const link = r'[a\|b](https://example.org/a_(b)?q=1.2&x=3#part)';
+    const image = '![图｜示](https://example.org/photo.png)';
+    const raw =
+        '｜ 市场 ｜ 状态 ｜ 详情 ｜ 下载 ｜\n'
+        '｜ -- ｜ -- ｜ == ｜ ==: ｜\n'
+        '｜ A ｜ ok ｜ $image ｜ $link ｜\n'
+        '｜ B ｜ ok ｜ $link 和 $link ｜  ｜';
+
+    final result = normalizer.normalizeForRendering(raw);
+
+    expect(
+      result.text,
+      '| 市场 | 状态 | 详情 | 下载 |\n'
+      '| --- | --- | --- | ---: |\n'
+      '| A | ok | $image | $link |\n'
+      '| B | ok | $link 和 $link |  |',
+    );
+    expect(normalizer.normalizeForRendering(result.text).text, result.text);
+  });
+
+  test('preserves literal token-like text and links outside the table', () {
+    const raw =
+        '[intro](https://example.org/info)\n\n'
+        '| A | B | C |\n'
+        '| --- | --- | --- |\n'
+        '| \uE0000\uE001 | ok | [one](https://example.org/1) |\n'
+        '| [two](https://example.org/2) | x | y |\n\n'
+        '[end](https://example.org/end)';
+
+    expect(normalizer.normalizeForRendering(raw).text, raw);
+  });
+
   test('keeps inline code pipe inside table cell unsplit', () {
     const raw =
         '| 用法 | 示例 | 说明 |\n'

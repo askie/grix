@@ -467,6 +467,44 @@ Client --> C[网关]
   });
 
   testWidgets(
+    'keeps every download link in its table cell, including repeats',
+    (WidgetTester tester) async {
+      const content = '''
+| 应用市场 | 当前状态 | 构建号 | 下载链接 |
+|---|---|---|---|
+| OPPO | 已通过 | 422 | [oppo.apk](https://example.org/d/422) |
+| 小米 | 已通过 | 421 | [xiaomi.apk](https://example.org/d/421) |
+| 荣耀 | 已通过 | 422 | [oppo.apk](https://example.org/d/422) |
+| vivo | 已驳回 | 419 | [vivo.apk](https://example.org/d/419) |
+| 华为 | 审核中 | 420 | [huawei.apk](https://example.org/d/420) |
+| 应用宝 | 待认领 | 423 | [yyb.apk](https://example.org/d/423) |
+''';
+      await tester.pumpWidget(buildBubble(content));
+      await tester.pumpAndSettle();
+
+      final table = tester.widget<Table>(find.byType(Table));
+      expect(table.children, hasLength(7));
+      final firstRow = table.children[1].children;
+      expect(firstRow, hasLength(4));
+      expect(
+        find.descendant(
+          of: find.byWidget(firstRow.last),
+          matching: find.text('oppo.apk', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      expect(tappableLinkTexts(tester), [
+        'oppo.apk',
+        'xiaomi.apk',
+        'oppo.apk',
+        'vivo.apk',
+        'huawei.apk',
+        'yyb.apk',
+      ]);
+    },
+  );
+
+  testWidgets(
     'message bubble keeps shell pipeline lines outside rendered table',
     (WidgetTester tester) async {
       await tester.pumpWidget(
