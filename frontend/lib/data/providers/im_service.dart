@@ -193,6 +193,8 @@ class EventLifecycleQueueItem {
     this.content = '',
     this.held = false,
     this.heldReason = '',
+    this.executionRole = '',
+    this.executionOwnerEventId = '',
   });
 
   final String eventId;
@@ -216,7 +218,17 @@ class EventLifecycleQueueItem {
   /// hold 原因：manual（用户手动暂停）/ editing（编辑流程自动 hold）。
   final String heldReason;
 
-  bool get canCancel => actions.contains('cancel') || actions.contains('stop');
+  final String executionRole;
+  final String executionOwnerEventId;
+
+  bool get canStopTurn =>
+      state == 'running' &&
+      executionRole == 'owner' &&
+      executionOwnerEventId == eventId &&
+      actions.contains('stop_turn');
+  bool get canCancel =>
+      (executionRole.isEmpty || executionRole == 'queued') &&
+      (actions.contains('cancel') || actions.contains('stop'));
 
   /// 编辑回填用全文：content 缺失（老服务端）时回退 contentPreview。
   String get fullContent => content.isNotEmpty ? content : contentPreview;
@@ -250,6 +262,8 @@ class EventLifecycleQueueItem {
       content: content ?? this.content,
       held: held ?? this.held,
       heldReason: heldReason ?? this.heldReason,
+      executionRole: executionRole,
+      executionOwnerEventId: executionOwnerEventId,
     );
   }
 }
@@ -323,6 +337,10 @@ List<EventLifecycleQueueItem> orderQueueItemsForDisplay(
   sorted.sort((a, b) {
     if (a.queuePosition != b.queuePosition) {
       return b.queuePosition.compareTo(a.queuePosition);
+    }
+    if (a.queuePosition == 0 &&
+        (a.executionRole == 'owner') != (b.executionRole == 'owner')) {
+      return a.executionRole == 'owner' ? -1 : 1;
     }
     if (a.updatedAt != b.updatedAt) {
       return b.updatedAt.compareTo(a.updatedAt);
@@ -3083,6 +3101,19 @@ class ImService extends GetxService {
       agentId: agentId,
     );
   }
+
+  Future<EventLifecycleCmdResult> mergeQueueItems({
+    required String sessionId,
+    required String sourceId,
+    required String targetId,
+    String? agentId,
+  }) => _sendQueueEditImpl(
+    sessionId: sessionId,
+    eventId: targetId,
+    content: '',
+    mergeFrom: sourceId,
+    agentId: agentId,
+  );
 
   /// 改写某个排队任务的全文，等待回执（默认 5s 超时，超时 timedOut=true）。
   /// 成功后 connector 会自动解除该任务的 hold 并推权威 queue_snapshot。

@@ -2,11 +2,15 @@ package agentapi
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/askie/grix/backend/internal/api/service"
+	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/ws/protocol"
+	"github.com/google/uuid"
 )
 
 var (
@@ -43,6 +47,7 @@ func dispatchChatQueueAction(agentID, ownerID int64, action string, params map[s
 	}
 
 	var eventID, content string
+	var receiptRequired bool
 	var hold bool
 	var ttlMS int64
 	var orderedEventIDs []string
@@ -95,6 +100,9 @@ func dispatchChatQueueAction(agentID, ownerID int64, action string, params map[s
 	targetAgentID := ResolveEventLifecycleAgentID(ownerID, sessionID, preferredAgentID)
 	if action == "chat_queue_cancel" || action == "chat_queue_hold" || action == "chat_queue_edit" {
 		mirror := loadLatestQueueSnapshotMirror(context.Background(), ownerID, sessionID, targetAgentID)
+		if item := findQueuedQueueSnapshotItem(mirror, eventID); item != nil {
+			receiptRequired = item.ExecutionRole == "queued"
+		}
 		if code, msg := validateChatQueueQueuedTarget(mirror, eventID); code != 0 {
 			return nil, code, msg
 		}
@@ -117,9 +125,19 @@ func dispatchChatQueueAction(agentID, ownerID int64, action string, params map[s
 		}
 	case "chat_queue_cancel":
 		cmd = protocol.CmdEventCancel
-		payload = protocol.EventCancelPayload{SessionID: sessionID, EventID: eventID, AgentID: targetAgentID}
+		requestID := ""
+		if receiptRequired {
+			requestID = uuid.NewString()
+		}
+		payload = protocol.EventCancelPayload{SessionID: sessionID, EventID: eventID, AgentID: targetAgentID, RequestID: requestID}
 		confirm = func(mirror *queueSnapshotMirror, _ int64) bool {
-			return mirror != nil && !containsQueueEventID(mirror.Queued, eventID)
+			if mirror == nil || containsQueueEventID(mirror.Queued, eventID) || containsQueueEventID(mirror.Running, eventID) {
+				return false
+			}
+			if !receiptRequired {
+				return true
+			}
+			return store.RDB != nil && store.RDB.Get(context.Background(), cancelReceiptKey(ownerID, targetAgentID, requestID)).Val() == sessionID+"\x00"+eventID
 		}
 	case "chat_queue_clear":
 		cmd = protocol.CmdQueueClear
@@ -284,4 +302,24 @@ func queueReorderConfirmed(mirror *queueSnapshotMirror, orderedEventIDs []string
 		}
 	}
 	return true
+}
+
+// Short-lived receipt for a queue tool invocation. The command and the reply
+// can land on different replicas. A snapshot alone cannot prove cancellation.
+func cancelReceiptKey(owner, agent int64, requestID string) string {
+	return fmt.Sprintf("im:agent_api:cancel_ack:%d:%d:%s", owner, agent, requestID)
+}
+
+func recordCancelReceipt(owner, agent int64, payload json.RawMessage) {
+	var r struct {
+		RequestID  string `json:"request_id"`
+		SessionID  string `json:"session_id"`
+		EventID    string `json:"event_id"`
+		Accepted   bool   `json:"accepted"`
+		FinalState string `json:"final_state"`
+	}
+	if store.RDB == nil || owner <= 0 || agent <= 0 || json.Unmarshal(payload, &r) != nil || !r.Accepted || r.FinalState != "canceled" || r.EventID == "" || r.SessionID == "" || uuid.Validate(r.RequestID) != nil {
+		return
+	}
+	store.RDB.Set(context.Background(), cancelReceiptKey(owner, agent, r.RequestID), r.SessionID+"\x00"+r.EventID, 10*time.Second)
 }

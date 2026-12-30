@@ -46,6 +46,9 @@ func (p agentToolbarActiveRunProvider) LoadRunState(ctx context.Context, ownerID
 			UpdatedAt:    snapshot.UpdatedAt,
 		}
 	}
+	if wsagentapi.QueueHasOnlyWaiting(ownerID, sessionID, agentID) {
+		return toolruntime.RunState{}
+	}
 	// 本节点无 in-memory run：跨节点/重启场景下从 Redis durable 只读出真实 run
 	// （含 event_id），使前端在非 agent 节点也能解析出可停止的 run，避免降级成
 	// 无 event_id 的 composing-only 停止。run 权威留在 agent 节点，这里只读不重建。

@@ -178,6 +178,9 @@ func (m *Manager) LookupActiveRunBySessionOwnerAgent(ownerID int64, sessionID st
 		}
 	}
 
+	if QueueHasOnlyWaiting(ownerID, sessionID, hintAgent) {
+		return nil
+	}
 	m.runsMu.Lock()
 	defer m.runsMu.Unlock()
 
@@ -1131,6 +1134,9 @@ func (m *Manager) RequestOutputStop(ownerID int64, sessionID string, eventID str
 		m.runsMu.Unlock()
 		if snap := m.resolveRunFromQueueMirror(ownerID, ack.SessionID, hintAgent); snap != nil {
 			ack.RunID = snap.EventID
+		} else if QueueHasOnlyWaiting(ownerID, ack.SessionID, hintAgent) {
+			ack.Msg = "no running event"
+			return ack, nil, errors.New(ack.Msg)
 		}
 	}
 
@@ -1145,10 +1151,10 @@ func (m *Manager) RequestOutputStop(ownerID int64, sessionID string, eventID str
 		// 由上层 DispatchOutputStop 跨副本把 event_stop 转发到 agent 所在节点。
 		// run 权威留在 agent 节点，这里不重建本地 run。
 		if snap := m.lookupDurableRunByEvent(ack.RunID, ownerID, ack.SessionID); snap != nil {
-			if snap.AgentID > 0 && IsAgentQueueIdle(context.Background(), ownerID, ack.SessionID, snap.AgentID) {
+			if snap.AgentID > 0 && !queueAllowsOutputStop(ownerID, ack.SessionID, snap.AgentID, snap.EventID) {
 				ack.Msg = "active output not found"
 				logger.L.Infof(
-					"agent_output_stop reject authoritative empty queue owner=%d session=%s agent=%d requested_run=%s",
+					"agent_output_stop reject inactive or mismatched stop target owner=%d session=%s agent=%d requested_run=%s",
 					ownerID, ack.SessionID, snap.AgentID, ack.RunID,
 				)
 				return ack, nil, errors.New("active output not found")
@@ -1173,12 +1179,18 @@ func (m *Manager) RequestOutputStop(ownerID int64, sessionID string, eventID str
 		)
 		return ack, nil, errors.New("active output not found")
 	}
-	if run.AgentID > 0 && IsAgentQueueIdle(context.Background(), ownerID, ack.SessionID, run.AgentID) {
+	// Do not hold the global run lock over Redis I/O. Validate the same run
+	// again before installing the stop fence, including after a replacement.
+	stopAgentID := run.AgentID
+	m.runsMu.Unlock()
+	allowed := queueAllowsOutputStop(ownerID, ack.SessionID, stopAgentID, ack.RunID)
+	m.runsMu.Lock()
+	if !allowed || m.runs[ack.RunID] != run {
 		m.runsMu.Unlock()
 		ack.Msg = "active output not found"
 		logger.L.Infof(
-			"agent_output_stop reject authoritative empty queue owner=%d session=%s agent=%d requested_run=%s",
-			ownerID, ack.SessionID, run.AgentID, ack.RunID,
+			"agent_output_stop reject inactive or mismatched stop target owner=%d session=%s agent=%d requested_run=%s",
+			ownerID, ack.SessionID, stopAgentID, ack.RunID,
 		)
 		return ack, nil, errors.New("active output not found")
 	}

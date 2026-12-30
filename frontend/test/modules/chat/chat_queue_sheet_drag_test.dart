@@ -21,6 +21,7 @@ void main() {
     String heldReason = '',
     String content = '',
     String? contentPreview,
+    String role = '',
   }) {
     return EventLifecycleQueueItem(
       eventId: eventId,
@@ -30,7 +31,15 @@ void main() {
       contentPreview: contentPreview ?? 'msg-$eventId',
       state: state,
       queuePosition: position,
-      actions: state == 'running'
+      executionRole: role,
+      executionOwnerEventId: state == 'running' && role.isNotEmpty
+          ? 'owner'
+          : '',
+      actions: role == 'owner'
+          ? const ['stop_turn']
+          : role == 'attached'
+          ? const []
+          : state == 'running'
           ? const <String>['stop']
           : const <String>['cancel'],
       updatedAt: 1000,
@@ -320,6 +329,58 @@ void main() {
     expect(realOrder(imService), <String>['e1', 'e2', 'e3']);
   });
 
+  testWidgets(
+    'running text opens detail, only the owner can explicitly stop the turn',
+    (tester) async {
+      final service = _RecordingImService();
+      await pumpQueueSheet(
+        tester,
+        service: service,
+        items: [
+          buildItem('input', state: 'running', role: 'attached'),
+          buildItem('owner', state: 'running', role: 'owner'),
+        ],
+      );
+      expect(find.byIcon(Icons.delete_outline_rounded), findsNothing);
+      expect(find.text('chat_queue_attached'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('queue_text_input')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('queue_task_content_body')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('common_close'));
+      await tester.pumpAndSettle();
+      expect(service.stopped, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('stop_turn_owner')));
+      await tester.pumpAndSettle();
+      expect(service.stopped, isEmpty);
+      await tester.tap(find.text('chat_queue_stop_turn').last);
+      await tester.pumpAndSettle();
+      expect(service.stopped, ['owner']);
+      expect(service.cancels, isEmpty);
+    },
+  );
+
+  testWidgets('确认期间本轮追加输入时刷新列表并放弃停止', (tester) async {
+    final service = _RecordingImService();
+    final owner = buildItem('owner', state: 'running', role: 'owner');
+    await pumpQueueSheet(tester, service: service, items: [owner]);
+    await tester.tap(find.byKey(const ValueKey('stop_turn_owner')));
+    await tester.pumpAndSettle();
+    final pulls = service.snapshotRequests;
+    service.eventLifecycleQueues['sess-q'] = [
+      owner,
+      buildItem('new', state: 'running', role: 'attached'),
+    ];
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('chat_queue_stop_turn').last);
+    await tester.pumpAndSettle();
+    expect(service.snapshotRequests, greaterThan(pulls));
+    expect(service.stopped, isEmpty);
+    expect(service.cancels, isEmpty);
+  });
+
   /// 长按展示最上面一条（e3）整行，连续经过目标边缘后在中心松手。
   Future<void> dragFirstRowOnto(WidgetTester tester, String targetText) async {
     final from = tester.getCenter(find.text('msg-e3'));
@@ -342,6 +403,33 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Codex merge uses one atomic operation without cancel or hold', (
+    tester,
+  ) async {
+    final service = _RecordingImService();
+    await pumpQueueSheet(
+      tester,
+      service: service,
+      items: [
+        buildItem(
+          'e2',
+          position: 1,
+          role: 'queued',
+          held: true,
+          heldReason: 'manual',
+        ),
+        buildItem('e3', position: 2, role: 'queued'),
+      ],
+    );
+    await dragFirstRowOnto(tester, 'msg-e2');
+    await tester.tap(find.text('chat_queue_merge'));
+    await tester.pumpAndSettle();
+    expect(service.merges, ['e3->e2']);
+    expect(service.queueEdits, isEmpty);
+    expect(service.cancels, isEmpty);
+    expect(service.holds, isEmpty);
+  });
 
   testWidgets('确认合并：目标全文变为 被拖全文+换行+原全文，随后移除被拖任务', (tester) async {
     final service = _RecordingImService();
@@ -408,6 +496,31 @@ class _RecordingImService extends ImService {
   final List<({String eventId, bool hold, String reason})> holds =
       <({String eventId, bool hold, String reason})>[];
   bool editOk = true;
+  final stopped = <String>[];
+  final merges = <String>[];
+  int snapshotRequests = 0;
+
+  @override
+  void pullQueueSnapshot({required String sessionId, String? agentId}) {
+    snapshotRequests++;
+  }
+
+  @override
+  bool stopAgentOutput(String sessionId, {String? runId}) {
+    stopped.add(runId ?? '');
+    return true;
+  }
+
+  @override
+  Future<EventLifecycleCmdResult> mergeQueueItems({
+    required String sessionId,
+    required String sourceId,
+    required String targetId,
+    String? agentId,
+  }) async {
+    merges.add('$sourceId->$targetId');
+    return const EventLifecycleCmdResult(ok: true);
+  }
 
   @override
   Future<EventLifecycleCmdResult> sendQueueEdit({

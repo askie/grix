@@ -20,19 +20,22 @@ func HandleEventCancel(_ HubInterface, conn ConnInterface, pkt *protocol.Packet)
 	}
 	payload.SessionID = strings.TrimSpace(payload.SessionID)
 	payload.EventID = strings.TrimSpace(payload.EventID)
+	payload.RequestID = "" // Only server-originated queue commands correlate Redis receipts.
 	if payload.SessionID == "" || payload.EventID == "" {
 		conn.SendPayload(protocol.CmdEventCancelResult, pkt.Seq, map[string]any{
-			"event_id": payload.EventID,
-			"accepted": false,
-			"reason":   "invalid payload",
+			"event_id":   payload.EventID,
+			"session_id": payload.SessionID,
+			"accepted":   false,
+			"reason":     "invalid payload",
 		})
 		return
 	}
 	if err := service.EnsureHumanSessionAccessible(context.Background(), conn.GetUserID(), payload.SessionID); err != nil {
 		conn.SendPayload(protocol.CmdEventCancelResult, pkt.Seq, map[string]any{
-			"event_id": payload.EventID,
-			"accepted": false,
-			"reason":   resolveAgentOutputStopDeniedMessage(err),
+			"event_id":   payload.EventID,
+			"session_id": payload.SessionID,
+			"accepted":   false,
+			"reason":     resolveAgentOutputStopDeniedMessage(err),
 		})
 		return
 	}
@@ -40,18 +43,20 @@ func HandleEventCancel(_ HubInterface, conn ConnInterface, pkt *protocol.Packet)
 	agentID := resolveEventLifecycleAgentID(conn.GetUserID(), payload.SessionID, preferredEventLifecycleAgentID(payload.AgentID, payload.TargetAgentID))
 	if agentID <= 0 {
 		conn.SendPayload(protocol.CmdEventCancelResult, pkt.Seq, map[string]any{
-			"event_id": payload.EventID,
-			"accepted": false,
-			"reason":   "delegate agent not found",
+			"event_id":   payload.EventID,
+			"session_id": payload.SessionID,
+			"accepted":   false,
+			"reason":     "delegate agent not found",
 		})
 		return
 	}
 
 	if !wsagentapi.DispatchEventLifecycleCommand(agentID, conn.GetUserID(), protocol.CmdEventCancel, payload) {
 		conn.SendPayload(protocol.CmdEventCancelResult, pkt.Seq, map[string]any{
-			"event_id": payload.EventID,
-			"accepted": false,
-			"reason":   "agent channel unavailable",
+			"event_id":   payload.EventID,
+			"session_id": payload.SessionID,
+			"accepted":   false,
+			"reason":     "agent channel unavailable",
 		})
 		return
 	}
@@ -222,7 +227,13 @@ func HandleQueueEdit(_ HubInterface, conn ConnInterface, pkt *protocol.Packet) {
 		sendErr("bad_request")
 		return
 	}
-	if strings.TrimSpace(payload.Content) == "" {
+	if payload.MergeFromEventID != "" {
+		payload.MergeFromEventID = strings.TrimSpace(payload.MergeFromEventID)
+		if payload.MergeFromEventID == "" || payload.MergeFromEventID == payload.EventID || payload.Content != "" {
+			sendErr("bad_request")
+			return
+		}
+	} else if strings.TrimSpace(payload.Content) == "" {
 		sendErr("empty_content")
 		return
 	}

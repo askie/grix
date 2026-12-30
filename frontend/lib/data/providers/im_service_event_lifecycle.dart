@@ -127,7 +127,7 @@ extension _ImServiceEventLifecycle on ImService {
     required EventLifecycleQueueItem item,
   }) {
     final sid = sessionId.trim();
-    if (sid.isEmpty || item.eventId.isEmpty) {
+    if (sid.isEmpty || item.eventId.isEmpty || !item.canCancel) {
       return;
     }
     final payload = <String, dynamic>{
@@ -199,6 +199,7 @@ extension _ImServiceEventLifecycle on ImService {
     required String sessionId,
     required String eventId,
     required String content,
+    String? mergeFrom,
     String? agentId,
     Duration timeout = const Duration(seconds: 5),
   }) {
@@ -209,7 +210,7 @@ extension _ImServiceEventLifecycle on ImService {
         const EventLifecycleCmdResult(ok: false, error: 'bad_request'),
       );
     }
-    if (content.trim().isEmpty) {
+    if (mergeFrom == null && content.trim().isEmpty) {
       return Future.value(
         const EventLifecycleCmdResult(ok: false, error: 'empty_content'),
       );
@@ -218,11 +219,15 @@ extension _ImServiceEventLifecycle on ImService {
     final payload = <String, dynamic>{
       'session_id': sid,
       'event_id': eid,
-      'content': content,
+      if (mergeFrom == null)
+        'content': content
+      else
+        'merge_from_event_id': mergeFrom,
     };
     _putAgentId(payload, aid);
     return _awaitLifecycleCmdResult(
       pending: _queueEditPending,
+      onFailure: () => pullQueueSnapshot(sessionId: sid, agentId: aid),
       key: '$sid|$eid',
       timeout: timeout,
       send: () {
@@ -579,6 +584,8 @@ extension _ImServiceEventLifecycle on ImService {
     final runningDetails = <String, String>{};
     final runningContents = <String, String>{};
     final runningActions = <String, List<String>>{};
+    final runningRoles = <String, String>{};
+    final runningOwners = <String, String>{};
     final runningItemsRaw = payload['running_items'];
     if (runningItemsRaw is List) {
       for (final raw in runningItemsRaw) {
@@ -601,6 +608,9 @@ extension _ImServiceEventLifecycle on ImService {
           runningContents[eventId] = content;
         }
         runningActions[eventId] = _normalizeActions(map['actions']);
+        runningRoles[eventId] = map['execution_role']?.toString() ?? '';
+        runningOwners[eventId] =
+            map['execution_owner_event_id']?.toString() ?? '';
       }
     }
 
@@ -623,6 +633,8 @@ extension _ImServiceEventLifecycle on ImService {
             clientMsgId: '',
             contentPreview: preview,
             state: 'running',
+            executionRole: runningRoles[eventId] ?? '',
+            executionOwnerEventId: runningOwners[eventId] ?? '',
             queuePosition: 0,
             actions: actions,
             updatedAt: DateTime.now().millisecondsSinceEpoch,
@@ -661,7 +673,10 @@ extension _ImServiceEventLifecycle on ImService {
             contentPreview: preview,
             state: 'queued',
             queuePosition: position,
-            actions: actions.isEmpty ? const <String>['cancel'] : actions,
+            executionRole: map['execution_role']?.toString() ?? '',
+            actions: map.containsKey('actions')
+                ? actions
+                : const <String>['cancel'],
             updatedAt: DateTime.now().millisecondsSinceEpoch,
             content: content.trim().isNotEmpty ? content : preview,
             held: map['held'] == true,
@@ -786,32 +801,48 @@ extension _ImServiceEventLifecycle on ImService {
     final eventId = payload['event_id']?.toString().trim() ?? '';
     final aid = payload['agent_id']?.toString().trim() ?? '';
     if (!ok) {
-      final msg = payload['msg']?.toString().trim() ?? '';
-      if (msg.isNotEmpty) {
-        CustomToast.show(msg);
-      }
+      if (sid.isNotEmpty) pullQueueSnapshot(sessionId: sid, agentId: aid);
+      final reason =
+          (payload['reason'] ?? payload['msg'])?.toString().trim() ?? '';
+      CustomToast.show(
+        reason == 'already_running' || reason.isEmpty
+            ? 'chat_queue_changed'.tr
+            : reason,
+      );
       return;
     }
-    if (sid.isEmpty || eventId.isEmpty) {
-      return;
-    }
-    final key = _findQueueKeyForEvent(sid, eventId);
-    final storageKey = key.isNotEmpty
-        ? key
-        : _eventLifecycleQueueKey(sid, aid.isNotEmpty ? aid : _resolveQueueAgentId(sid));
-    final current = List<EventLifecycleQueueItem>.from(
-      _queueListForKey(storageKey) ?? const <EventLifecycleQueueItem>[],
+    if (sid.isEmpty || eventId.isEmpty) return;
+    _removeConfirmedItems(sid, aid, {eventId}, queuedOnly: false);
+  }
+
+  void _removeConfirmedItems(
+    String sid,
+    String aid,
+    Set<String> ids, {
+    required bool queuedOnly,
+  }) {
+    final scopedKey = _eventLifecycleQueueKey(sid, aid);
+    final key = aid.isEmpty && ids.length == 1
+        ? _findQueueKeyForEvent(sid, ids.single)
+        : scopedKey;
+    final current = List<EventLifecycleQueueItem>.of(
+      _queueListForKey(key) ?? const [],
     );
-    current.removeWhere((e) => e.eventId == eventId);
-    _reindexQueuePositions(current);
+    final before = current.length;
+    current.removeWhere(
+      (item) =>
+          ids.contains(item.eventId) && (!queuedOnly || item.state == 'queued'),
+    );
+    if (before == current.length) return;
     if (current.isEmpty) {
-      _removeQueueList(storageKey);
+      _removeQueueList(key);
       _clearAgentActivityForDrainedQueue(
         sid,
         agentId: aid.isNotEmpty ? aid : _resolveQueueAgentId(sid),
       );
     } else {
-      _setQueueList(storageKey, current);
+      _reindexQueuePositions(current);
+      _setQueueList(key, current);
     }
   }
 
@@ -829,24 +860,15 @@ extension _ImServiceEventLifecycle on ImService {
       }
       return;
     }
-    if (sid.isNotEmpty) {
-      final key = _eventLifecycleQueueKey(sid, aid);
-      _removeQueueList(key);
-      if (aid.isNotEmpty) {
-        // Do not wipe other agents' queues; only drop legacy bare-sid if it
-        // belonged to this agent (no other keyed queues for the session).
-        final prefix = '$sid|';
-        final hasOther = eventLifecycleQueues.keys.any(
-          (k) => k.startsWith(prefix) && k != key,
-        );
-        if (!hasOther) {
-          _removeQueueList(sid);
-        }
-      } else {
-        _removeQueueList(sid);
-      }
-      _clearAgentActivityForDrainedQueue(sid, agentId: aid);
+    if (sid.isEmpty) return;
+    if (!hasCanceledIDs) {
+      pullQueueSnapshot(sessionId: sid, agentId: aid);
+      return;
     }
+    final ids = (payload['canceled_event_ids'] as List)
+        .whereType<String>()
+        .toSet();
+    _removeConfirmedItems(sid, aid, ids, queuedOnly: true);
   }
 
   EventLifecycleQueueItem? _parseQueueItem(
@@ -889,6 +911,9 @@ extension _ImServiceEventLifecycle on ImService {
       actions: actions,
       updatedAt: updatedAt,
       content: content.trim().isNotEmpty ? content : contentPreview,
+      executionRole: payload['execution_role']?.toString() ?? '',
+      executionOwnerEventId:
+          payload['execution_owner_event_id']?.toString() ?? '',
       held: payload['held'] == true,
       heldReason: payload['held_reason']?.toString().trim() ?? '',
     );
@@ -946,8 +971,10 @@ extension _ImServiceEventLifecycle on ImService {
       return;
     }
     _sortQueueItems(items);
+    var position = 0;
     for (var i = 0; i < items.length; i++) {
-      items[i] = items[i].copyWith(queuePosition: i + 1);
+      if (items[i].state != 'queued') continue;
+      items[i] = items[i].copyWith(queuePosition: ++position);
     }
   }
 }

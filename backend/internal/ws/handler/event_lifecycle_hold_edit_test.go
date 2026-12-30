@@ -120,6 +120,20 @@ func TestHandleQueueEdit(t *testing.T) {
 		require.Equal(t, "bad_request", result["error"])
 	})
 
+	t.Run("merge accepts two distinct IDs without content only", func(t *testing.T) {
+		for _, tc := range []struct{ source, content, want string }{
+			{"other", "", "delegate agent not found"},
+			{"e1", "", "bad_request"},
+			{"other", "stale client content", "bad_request"},
+		} {
+			conn := &reorderMockConn{userID: userID}
+			raw, err := json.Marshal(protocol.QueueEditPayload{SessionID: sessionID, EventID: "e1", MergeFromEventID: tc.source, Content: tc.content})
+			require.NoError(t, err)
+			HandleQueueEdit(nil, conn, &protocol.Packet{Cmd: protocol.CmdQueueEdit, Seq: 1, Payload: raw})
+			require.Equal(t, tc.want, lastResultOf(t, conn, protocol.CmdQueueEditResult)["error"])
+		}
+	})
+
 	t.Run("invalid payload: 空 content", func(t *testing.T) {
 		conn := &reorderMockConn{userID: userID}
 		HandleQueueEdit(nil, conn, makeQueueEditPacket(t, sessionID, "e1", "   "))

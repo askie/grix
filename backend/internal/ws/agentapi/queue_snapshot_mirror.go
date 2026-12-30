@@ -39,13 +39,15 @@ type queueSnapshotMirror struct {
 }
 
 type queueSnapshotMirrorItem struct {
-	EventID        string `json:"event_id"`
-	State          string `json:"state"`
-	Position       int    `json:"position"`
-	ContentPreview string `json:"content_preview"`
-	ContentSHA256  string `json:"content_sha256,omitempty"`
-	Held           bool   `json:"held"`
-	HeldReason     string `json:"held_reason"`
+	ExecutionRole         string `json:"execution_role,omitempty"`
+	ExecutionOwnerEventID string `json:"execution_owner_event_id,omitempty"`
+	EventID               string `json:"event_id"`
+	State                 string `json:"state"`
+	Position              int    `json:"position"`
+	ContentPreview        string `json:"content_preview"`
+	ContentSHA256         string `json:"content_sha256,omitempty"`
+	Held                  bool   `json:"held"`
+	HeldReason            string `json:"held_reason"`
 }
 
 func queueIdleKey(ownerID int64, sessionID string, agentID int64) string {
@@ -136,16 +138,18 @@ type queueSnapshotInbound struct {
 }
 
 type queueSnapshotInboundItem struct {
-	EventID        string `json:"event_id"`
-	State          string `json:"state"`
-	Position       int    `json:"position"`
-	QueuePosition  int    `json:"queue_position"`
-	ContentPreview string `json:"content_preview"`
-	Content        string `json:"content"`
-	Title          string `json:"title"`
-	Summary        string `json:"summary"`
-	Held           bool   `json:"held"`
-	HeldReason     string `json:"held_reason"`
+	ExecutionRole         string `json:"execution_role,omitempty"`
+	ExecutionOwnerEventID string `json:"execution_owner_event_id,omitempty"`
+	EventID               string `json:"event_id"`
+	State                 string `json:"state"`
+	Position              int    `json:"position"`
+	QueuePosition         int    `json:"queue_position"`
+	ContentPreview        string `json:"content_preview"`
+	Content               string `json:"content"`
+	Title                 string `json:"title"`
+	Summary               string `json:"summary"`
+	Held                  bool   `json:"held"`
+	HeldReason            string `json:"held_reason"`
 }
 
 func queueSnapshotMirrorKey(ownerID int64, sessionID string, agentID int64) string {
@@ -195,13 +199,15 @@ func storeQueueSnapshotMirror(ctx context.Context, ownerID int64, agentID int64,
 			position = item.Position
 		}
 		items = append(items, queueSnapshotMirrorItem{
-			EventID:        id,
-			State:          state,
-			Position:       position,
-			ContentPreview: truncateQueueContentPreview(item.ContentPreview),
-			ContentSHA256:  queueSnapshotContentSHA256(item.Content),
-			Held:           item.Held,
-			HeldReason:     item.HeldReason,
+			EventID:               id,
+			State:                 state,
+			ExecutionRole:         item.ExecutionRole,
+			ExecutionOwnerEventID: item.ExecutionOwnerEventID,
+			Position:              position,
+			ContentPreview:        truncateQueueContentPreview(item.ContentPreview),
+			ContentSHA256:         queueSnapshotContentSHA256(item.Content),
+			Held:                  item.Held,
+			HeldReason:            item.HeldReason,
 		})
 	}
 
@@ -216,10 +222,12 @@ func storeQueueSnapshotMirror(ctx context.Context, ownerID int64, agentID int64,
 		if id = strings.TrimSpace(id); id != "" {
 			running = append(running, id)
 			items = append(items, queueSnapshotMirrorItem{
-				EventID:        id,
-				State:          "running",
-				ContentPreview: queueSnapshotDetailedPreview(runningDetails[id]),
-				ContentSHA256:  queueSnapshotContentSHA256(runningDetails[id].Content),
+				EventID:               id,
+				State:                 "running",
+				ExecutionRole:         runningDetails[id].ExecutionRole,
+				ExecutionOwnerEventID: runningDetails[id].ExecutionOwnerEventID,
+				ContentPreview:        queueSnapshotDetailedPreview(runningDetails[id]),
+				ContentSHA256:         queueSnapshotContentSHA256(runningDetails[id].Content),
 			})
 		}
 	}
@@ -230,6 +238,7 @@ func storeQueueSnapshotMirror(ctx context.Context, ownerID int64, agentID int64,
 			items = append(items, queueSnapshotMirrorItem{
 				EventID:        id,
 				State:          "queued",
+				ExecutionRole:  item.ExecutionRole,
 				Position:       item.Position,
 				ContentPreview: queueSnapshotDetailedPreview(item),
 				ContentSHA256:  queueSnapshotContentSHA256(item.Content),
@@ -371,6 +380,38 @@ func loadQueueSnapshotMirrorAt(ctx context.Context, key string) *queueSnapshotMi
 	return &mirror
 }
 
+// QueueHasOnlyWaiting prevents both the latest-registered and composing fallbacks
+// from treating a paused queue as an active turn.
+func QueueHasOnlyWaiting(ownerID int64, sessionID string, agentID int64) bool {
+	mirror := loadQueueSnapshotMirror(context.Background(), ownerID, sessionID, agentID)
+	return mirror != nil && len(mirror.Running) == 0 && len(mirror.Queued) > 0
+}
+
+func (mirror *queueSnapshotMirror) acceptsTurnStop(eventID string) bool {
+	if mirror == nil {
+		return true
+	}
+	shared := false
+	for _, item := range mirror.Items {
+		if item.ExecutionRole == "" {
+			continue
+		}
+		shared = true
+		if item.EventID == eventID {
+			return item.ExecutionRole == "owner" && item.ExecutionOwnerEventID == eventID && item.State == "running"
+		}
+	}
+	return !shared
+}
+
+func queueAllowsOutputStop(ownerID int64, sessionID string, agentID int64, eventID string) bool {
+	ctx := context.Background()
+	if IsAgentQueueIdle(ctx, ownerID, sessionID, agentID) {
+		return false
+	}
+	return loadQueueSnapshotMirror(ctx, ownerID, sessionID, agentID).acceptsTurnStop(eventID)
+}
+
 // resolveRunFromQueueMirror 按队列快照镜像解析"正在运行"的 run。
 // 依序尝试镜像 running 列表：优先本节点内存 run（状态最准），
 // 其次 durable 只读快照（跨节点场景）。解析不到时返回 nil，
@@ -382,6 +423,9 @@ func (m *Manager) resolveRunFromQueueMirror(ownerID int64, sessionID string, age
 		return nil
 	}
 	for _, eventID := range mirror.Running {
+		if !mirror.acceptsTurnStop(eventID) {
+			continue
+		}
 		eventID = strings.TrimSpace(eventID)
 		if eventID == "" {
 			continue

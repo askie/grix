@@ -443,3 +443,34 @@ func TestLoadLegacyChatQueueMirrorWithoutItems(t *testing.T) {
 	require.NotNil(t, result.Items)
 	require.Empty(t, result.Items)
 }
+
+func TestQueueCancelRequiresMatchingReceiptForSharedTurn(t *testing.T) {
+	for _, mode := range []string{"accepted", "promoted", "missing", "wrong_agent", "rejected"} {
+		t.Run(mode, func(t *testing.T) {
+			f := setupChatQueueInvokeTest(t)
+			storeChatQueueSnapshot(t, f, map[string]any{"queued": []map[string]any{{"event_id": "q", "execution_role": "queued", "position": 1}}})
+			hook := f.commandHook(t, protocol.CmdEventCancel, func(payload any) {
+				req := payload.(protocol.EventCancelPayload)
+				require.NotEmpty(t, req.RequestID)
+				running := []string{"root"}
+				if mode == "promoted" {
+					running = append(running, "q")
+				}
+				storeChatQueueSnapshot(t, f, map[string]any{"running": running})
+				if mode == "missing" {
+					return
+				}
+				agent := f.targetAgent
+				if mode == "wrong_agent" {
+					agent++
+				}
+				raw, err := json.Marshal(map[string]any{"session_id": f.sessionID, "event_id": "q", "request_id": req.RequestID, "accepted": mode != "rejected", "final_state": "canceled"})
+				require.NoError(t, err)
+				recordCancelReceipt(f.ownerID, agent, raw)
+			})
+			data, code, msg := f.invoke(t, f.ownerID, "chat_queue_cancel", map[string]interface{}{"event_id": "q"}, hook)
+			require.Equal(t, 0, code, msg)
+			require.Equal(t, mode == "accepted", requireChatQueueResult(t, data).Confirmed)
+		})
+	}
+}

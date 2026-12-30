@@ -88,7 +88,8 @@ func HandleAgentOutputStop(_ HubInterface, conn ConnInterface, pkt *protocol.Pac
 		)
 	}
 	if err == nil && run != nil {
-		if dispatchErr := mgr.DispatchOutputStop(ack, run); dispatchErr != nil && ack.Msg == "" {
+		if dispatchErr := mgr.DispatchOutputStop(ack, run); dispatchErr != nil {
+			ack.Accepted = false
 			ack.Msg = dispatchErr.Error()
 		}
 	}

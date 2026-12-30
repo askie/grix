@@ -400,3 +400,35 @@ func TestStoreQueueSnapshotMirror_EmptyDoesNotIdleOtherAgent(t *testing.T) {
 	require.Equal(t, "evt-b", snap.EventID)
 	require.Nil(t, mgr.LookupActiveRunBySessionOwnerAgent(owner, session, agentA), "A idle must hide A runs")
 }
+
+func TestWaitingQueueIsNotAnImplicitStopTarget(t *testing.T) {
+	mgr := setupMirrorTest(t)
+	registerRun(mgr, "held", "session", 400, 300, 1)
+	storeMirror(t, 400, 300, "session", nil, []string{"held"})
+	require.Nil(t, mgr.LookupActiveRunBySessionOwnerAgent(400, "session", 300))
+	ack, run, err := mgr.RequestOutputStop(400, "session", "")
+	require.Error(t, err)
+	require.False(t, ack.Accepted)
+	require.Nil(t, run)
+}
+
+func TestSharedTurnUsesOwnerEvenWhenAttachedAppearsFirst(t *testing.T) {
+	mgr := setupMirrorTest(t)
+	for i, id := range []string{"old", "root", "input", "waiting"} {
+		registerRun(mgr, id, "session", 400, 300, int64(i+1))
+	}
+	storeQueueSnapshotMirror(context.Background(), 400, 300, json.RawMessage(`{
+ "session_id":"session","running":["input","root"],
+ "running_items":[{"event_id":"input","execution_role":"attached","execution_owner_event_id":"root"},
+ {"event_id":"root","execution_role":"owner","execution_owner_event_id":"root"}],
+ "queued":[{"event_id":"waiting","execution_role":"queued","position":1}]}`))
+	require.Equal(t, "root", mgr.LookupActiveRunBySessionOwnerAgent(400, "session", 300).EventID)
+	for _, id := range []string{"waiting", "input", "old"} {
+		ack, _, err := mgr.RequestOutputStop(400, "session", id)
+		require.Error(t, err)
+		require.False(t, ack.Accepted)
+	}
+	ack, _, err := mgr.RequestOutputStop(400, "session", "root")
+	require.NoError(t, err)
+	require.True(t, ack.Accepted)
+}

@@ -187,3 +187,11 @@ optional `cwd` field (home directory otherwise) and refuses `session_control`
 ACP adapter — `gemini`, `kimi`, `qwen`, `kiro` and the rest — keep the
 per-session binding flow. See
 `.agents/notes/implemented/2026-09-24-generic-acp-static-working-directory.md`.
+
+### Codex shared-turn queues
+
+A Codex connector can add `execution_role` (`owner`, `attached`, `queued`) to `event_state` and individual `queue_snapshot` items. Running items carry `execution_owner_event_id`. Preserve every ID in `running`. Only the owner offers `stop_turn`, which requires an explicit output stop targeting that run. Attached items have empty actions.
+
+A Codex `event_cancel` for a running ID returns `accepted=false` with `reason=already_running`. The result includes `session_id` and echoes an optional server-issued `request_id`. Queue tools require a correlated successful cancellation receipt on shared-turn queues. Clearing the queue only removes waiting events.
+
+For a shared-turn queue, `queue_edit` with `merge_from_event_id` and empty content merges the source text before the target text in a single operation. Both IDs must be distinct waiting text events in that session, outside active editing. An absent source ID retains ordinary edit semantics. Legacy recipients reject the empty edit.

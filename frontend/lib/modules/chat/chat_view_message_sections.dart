@@ -1811,6 +1811,34 @@ Widget _buildChatAgentToolbarButton(
                 controller.pickRemoteFiles();
                 return;
               }
+              if (item.actionId == 'stop_output' &&
+                  toolbar.toolbarId == 'agent-toolbar:codex:v1') {
+                final items = controller.imService.queueItemsForSession(
+                  controller.sessionId,
+                  agentId: toolbar.agentId,
+                );
+                final owner = items.firstWhereOrNull((e) => e.canStopTurn);
+                if (owner != null) {
+                  await _confirmQueueTurnStop(
+                    context,
+                    controller.imService,
+                    controller.sessionId,
+                    toolbar.agentId,
+                    owner,
+                  );
+                  return;
+                }
+                if (items.isNotEmpty &&
+                    (items.every((e) => e.state == 'queued') ||
+                        items.any((e) => e.executionRole.isNotEmpty))) {
+                  controller.imService.pullQueueSnapshot(
+                    sessionId: controller.sessionId,
+                    agentId: toolbar.agentId,
+                  );
+                  CustomToast.show('chat_queue_changed'.tr);
+                  return;
+                }
+              }
               if (item.localAction == 'show_queue') {
                 showChatQueueSheet(
                   context,

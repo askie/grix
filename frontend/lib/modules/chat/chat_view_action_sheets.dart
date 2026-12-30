@@ -2017,6 +2017,43 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   }
 }
 
+Future<void> _confirmQueueTurnStop(
+  BuildContext context,
+  ImService service,
+  String sessionId,
+  String agentId,
+  EventLifecycleQueueItem owner,
+) async {
+  List<EventLifecycleQueueItem> items() =>
+      service.queueItemsForSession(sessionId, agentId: agentId);
+  Set<String> members() => items()
+      .where((e) => e.executionOwnerEventId == owner.eventId)
+      .map((e) => e.eventId)
+      .toSet();
+  final before = members();
+  final confirmed = await showAppConfirmDialog(
+    context: context,
+    title: 'chat_queue_stop_turn'.tr,
+    message: 'chat_queue_stop_confirm'.trParams({
+      'count': before.length.toString(),
+    }),
+    confirmText: 'chat_queue_stop_turn'.tr,
+    isDestructive: true,
+  );
+  if (!confirmed || !context.mounted) return;
+  final after = members();
+  if (after.length != before.length ||
+      !after.containsAll(before) ||
+      !items().any((e) => e.eventId == owner.eventId && e.canStopTurn)) {
+    service.pullQueueSnapshot(sessionId: sessionId, agentId: agentId);
+    CustomToast.show('chat_queue_changed'.tr);
+    return;
+  }
+  if (!service.stopAgentOutput(sessionId, runId: owner.eventId)) {
+    CustomToast.show('chat_agent_output_stop_failed'.tr);
+  }
+}
+
 void showChatQueueSheet(
   BuildContext context, {
   required ImService imService,
@@ -2027,6 +2064,10 @@ void showChatQueueSheet(
   final theme = Theme.of(context);
   final queueAgentId =
       (agentId ?? imService.agentToolbarTargetAgentId(sessionId)).trim();
+  final toolbar = imService.getAgentToolbar(sessionId);
+  final codexToolbar =
+      toolbar?.toolbarId == 'agent-toolbar:codex:v1' &&
+      (queueAgentId.isEmpty || toolbar?.agentId == queueAgentId);
   showModalBottomSheet(
     context: context,
     isScrollControlled: true,
@@ -2174,6 +2215,8 @@ void showChatQueueSheet(
 
       return Obx(() {
         final queueItems = currentItems();
+        final sharedTurn =
+            codexToolbar || queueItems.any((e) => e.executionRole.isNotEmpty);
         return buildChatBottomSheetFrame(
           context,
           maxHeightFactor: 0.75,
@@ -2198,7 +2241,7 @@ void showChatQueueSheet(
                       ),
                     ),
                     TextButton(
-                      onPressed: queueItems.isEmpty
+                      onPressed: !queueItems.any((e) => e.state == 'queued')
                           ? null
                           : () {
                               imService.sendQueueClear(
@@ -2206,7 +2249,7 @@ void showChatQueueSheet(
                                 agentId: queueAgentId,
                               );
                             },
-                      child: Text('chat_queue_clear'.tr),
+                      child: Text('chat_queue_clear_waiting'.tr),
                     ),
                   ],
                 ),
@@ -2246,13 +2289,22 @@ void showChatQueueSheet(
                           final position = item.queuePosition > 0
                               ? '#${item.queuePosition}'
                               : '-';
-                          final draggable = item.queuePosition > 0;
+                          final waiting =
+                              item.state == 'queued' && item.queuePosition > 0;
+                          final legacyCodex =
+                              sharedTurn && item.executionRole.isEmpty;
+                          final draggable = waiting && !legacyCodex;
                           // running 项（position 0）暂停/编辑照常渲染但置灰
                           // 禁用（与拖拽手柄置灰同款处理）。
-                          final holdEditEnabled = item.queuePosition > 0;
+                          final holdEditEnabled = waiting;
                           final heldBadge = !item.held
                               ? ''
                               : '  ${item.heldReason == 'editing' ? 'chat_queue_editing_badge'.tr : 'chat_queue_held_badge'.tr}';
+                          final statusText = switch (item.executionRole) {
+                            'attached' => 'chat_queue_attached'.tr,
+                            'owner' => 'chat_queue_owner'.tr,
+                            _ => '${item.state}  $position$heldBadge',
+                          };
                           // 操作按钮统一 34x34 格；拖动改为整行长按，不再
                           // 显示难以点中的独立拖动手柄。
                           Widget actionCell({
@@ -2277,81 +2329,103 @@ void showChatQueueSheet(
                                   );
                           }
 
-                          final actionButtons = Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Tooltip(
-                                triggerMode: TooltipTriggerMode.manual,
-                                message: item.held
-                                    ? 'chat_queue_resume'.tr
-                                    : 'chat_queue_hold'.tr,
-                                child: actionCell(
-                                  icon: item.held
-                                      ? Icons.play_arrow_rounded
-                                      : Icons.pause_rounded,
-                                  color: holdEditEnabled
-                                      ? theme.colorScheme.onSurface.withValues(
-                                          alpha: 0.65,
-                                        )
-                                      : theme.disabledColor,
-                                  onTap: holdEditEnabled
-                                      ? () {
-                                          imService.sendEventHold(
-                                            sessionId: sessionId,
-                                            eventId: item.eventId,
-                                            hold: !item.held,
-                                            reason: 'manual',
-                                            agentId: queueAgentId.isNotEmpty
-                                                ? queueAgentId
-                                                : item.agentId,
-                                          );
-                                        }
-                                      : null,
-                                ),
-                              ),
-                              Tooltip(
-                                triggerMode: TooltipTriggerMode.manual,
-                                message: 'chat_queue_edit'.tr,
-                                child: actionCell(
-                                  icon: Icons.edit_outlined,
-                                  iconSize: 18,
-                                  color: (holdEditEnabled && controller != null)
-                                      ? theme.colorScheme.onSurface.withValues(
-                                          alpha: 0.65,
-                                        )
-                                      : theme.disabledColor,
-                                  onTap: (holdEditEnabled && controller != null)
-                                      ? () async {
-                                          final entered = await controller
-                                              .startQueueTaskEdit(item);
-                                          if (entered && sheetContext.mounted) {
-                                            Navigator.of(sheetContext).pop();
+                          final Widget actionButtons;
+                          if (sharedTurn && !waiting) {
+                            actionButtons = item.canStopTurn
+                                ? TextButton(
+                                    key: ValueKey('stop_turn_${item.eventId}'),
+                                    onPressed: () => _confirmQueueTurnStop(
+                                      sheetContext,
+                                      imService,
+                                      sessionId,
+                                      queueAgentId,
+                                      item,
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: theme.colorScheme.error,
+                                    ),
+                                    child: Text('chat_queue_stop_turn'.tr),
+                                  )
+                                : const SizedBox.shrink();
+                          } else {
+                            actionButtons = Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Tooltip(
+                                  triggerMode: TooltipTriggerMode.manual,
+                                  message: item.held
+                                      ? 'chat_queue_resume'.tr
+                                      : 'chat_queue_hold'.tr,
+                                  child: actionCell(
+                                    icon: item.held
+                                        ? Icons.play_arrow_rounded
+                                        : Icons.pause_rounded,
+                                    color: holdEditEnabled
+                                        ? theme.colorScheme.onSurface
+                                              .withValues(alpha: 0.65)
+                                        : theme.disabledColor,
+                                    onTap: holdEditEnabled
+                                        ? () {
+                                            imService.sendEventHold(
+                                              sessionId: sessionId,
+                                              eventId: item.eventId,
+                                              hold: !item.held,
+                                              reason: 'manual',
+                                              agentId: queueAgentId.isNotEmpty
+                                                  ? queueAgentId
+                                                  : item.agentId,
+                                            );
                                           }
-                                        }
-                                      : null,
+                                        : null,
+                                  ),
                                 ),
-                              ),
-                              Tooltip(
-                                triggerMode: TooltipTriggerMode.manual,
-                                message: 'chat_queue_delete'.tr,
-                                child: actionCell(
-                                  icon: Icons.delete_outline_rounded,
-                                  iconSize: 19,
-                                  color: item.canCancel
-                                      ? theme.colorScheme.error
-                                      : theme.disabledColor,
-                                  onTap: item.canCancel
-                                      ? () {
-                                          imService.sendEventCancel(
-                                            sessionId: sessionId,
-                                            item: item,
-                                          );
-                                        }
-                                      : null,
+                                Tooltip(
+                                  triggerMode: TooltipTriggerMode.manual,
+                                  message: 'chat_queue_edit'.tr,
+                                  child: actionCell(
+                                    icon: Icons.edit_outlined,
+                                    iconSize: 18,
+                                    color:
+                                        (holdEditEnabled && controller != null)
+                                        ? theme.colorScheme.onSurface
+                                              .withValues(alpha: 0.65)
+                                        : theme.disabledColor,
+                                    onTap:
+                                        (holdEditEnabled && controller != null)
+                                        ? () async {
+                                            final entered = await controller
+                                                .startQueueTaskEdit(item);
+                                            if (entered &&
+                                                sheetContext.mounted) {
+                                              Navigator.of(sheetContext).pop();
+                                            }
+                                          }
+                                        : null,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          );
+                                if (!legacyCodex)
+                                  Tooltip(
+                                    triggerMode: TooltipTriggerMode.manual,
+                                    message: 'chat_queue_delete'.tr,
+                                    child: actionCell(
+                                      icon: Icons.delete_outline_rounded,
+                                      iconSize: 19,
+                                      color: item.canCancel
+                                          ? theme.colorScheme.error
+                                          : theme.disabledColor,
+                                      onTap: item.canCancel
+                                          ? () {
+                                              imService.sendEventCancel(
+                                                sessionId: sessionId,
+                                                item: item,
+                                              );
+                                            }
+                                          : null,
+                                    ),
+                                  ),
+                              ],
+                            );
+                          }
                           final textBlock = InkWell(
                             key: ValueKey('queue_text_${item.eventId}'),
                             onTap: () {
@@ -2382,7 +2456,7 @@ void showChatQueueSheet(
                                     ),
                                   ),
                                   Text(
-                                    '${item.state}  $position$heldBadge',
+                                    statusText,
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: theme.colorScheme.onSurface
@@ -2534,7 +2608,7 @@ void showChatQueueSheet(
                                                 ),
                                               ),
                                               Text(
-                                                '${item.state}  $position$heldBadge',
+                                                statusText,
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   color: theme
@@ -2665,9 +2739,7 @@ Future<void> showQueueTaskContentDialog(
   );
 }
 
-/// 队列任务合并确认 + 执行（纯前端组合，无新协议）：
-/// 先 queue_edit 把目标任务全文改写为「被拖任务全文 + 换行 + 目标任务原
-/// 全文」，成功后 event_cancel 移除被拖任务；任一步失败不动队列并 toast。
+/// Shared turns require an atomic queue operation. Legacy independent queues retain their existing flow.
 Future<void> _confirmQueueTaskMerge(
   BuildContext context, {
   required ImService imService,
@@ -2707,6 +2779,16 @@ Future<void> _confirmQueueTaskMerge(
     }
     return dragged.agentId.trim();
   }();
+  if (target.executionRole.isNotEmpty || dragged.executionRole.isNotEmpty) {
+    final result = await imService.mergeQueueItems(
+      sessionId: sessionId,
+      sourceId: dragged.eventId,
+      targetId: target.eventId,
+      agentId: resolvedAgentId,
+    );
+    if (!result.ok) CustomToast.show('chat_queue_merge_failed'.tr);
+    return;
+  }
   final merged = '${dragged.fullContent.trim()}\n${target.fullContent.trim()}'
       .trim();
   final result = await imService.sendQueueEdit(

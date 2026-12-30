@@ -503,6 +503,9 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 			// Keep gateway forward-compatible for Hermes while preserving lease updates.
 			m.refreshAgentLease(conn)
 			// 队列快照是队列权威数据：转发前先落只读镜像，供停止目标/工具栏解析。
+			if pkt.Cmd == protocol.CmdEventCancelResult {
+				recordCancelReceipt(conn.ownerID, conn.agentID, pkt.Payload)
+			}
 			if pkt.Cmd == protocol.CmdQueueSnapshot && conn.ownerID > 0 {
 				if sessionID, empty := storeQueueSnapshotMirror(context.Background(), conn.ownerID, conn.agentID, pkt.Payload); empty {
 					m.clearComposingForEmptyQueueSnapshot(conn, sessionID)

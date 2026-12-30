@@ -43,6 +43,83 @@ void main() {
     return jsonEncode(<String, dynamic>{'cmd': cmd, 'payload': payload});
   }
 
+  test(
+    'partial clear and cancel preserve the active turn, output and positions',
+    () async {
+      final service = ImService();
+      const common = {'session_id': 'sess-h', 'agent_id': '9001'};
+      final snapshot = {
+        ...common,
+        'running': ['input', 'owner'],
+        'running_items': [
+          {
+            'event_id': 'input',
+            'execution_role': 'attached',
+            'execution_owner_event_id': 'owner',
+            'actions': [],
+          },
+          {
+            'event_id': 'owner',
+            'execution_role': 'owner',
+            'execution_owner_event_id': 'owner',
+            'actions': [
+              {'type': 'stop_turn'},
+            ],
+          },
+        ],
+        'queued': [
+          {'event_id': 'one', 'position': 1, 'actions': []},
+          {'event_id': 'two', 'position': 2, 'execution_role': 'queued'},
+        ],
+      };
+      List<EventLifecycleQueueItem> items() =>
+          service.queueItemsForSession('sess-h', agentId: '9001');
+      await service.handleDownstreamForTest(packet('queue_snapshot', snapshot));
+      service.agentOutputStates['sess-h'] = {
+        'agent_id': '9001',
+        'state': 'running',
+      };
+      expect(items().firstWhere((e) => e.eventId == 'one').canCancel, isFalse);
+      await service.handleDownstreamForTest(
+        packet('event_cancel_result', {
+          ...common,
+          'event_id': 'one',
+          'accepted': true,
+        }),
+      );
+      expect(items().firstWhere((e) => e.eventId == 'two').queuePosition, 1);
+      await service.handleDownstreamForTest(
+        packet('queue_clear_result', {
+          ...common,
+          'canceled_event_ids': ['two'],
+        }),
+      );
+      expect(items(), hasLength(2));
+      expect(
+        items().every((e) => e.queuePosition == 0 && !e.canCancel),
+        isTrue,
+      );
+      expect(orderQueueItemsForDisplay(items()).first.canStopTurn, isTrue);
+      expect(service.agentOutputStates['sess-h'], isNotNull);
+      await service.handleDownstreamForTest(
+        packet('event_state', {
+          ...common,
+          'state': 'running',
+          'event_id': 'input',
+          'execution_role': 'attached',
+          'execution_owner_event_id': 'owner',
+          'actions': [],
+        }),
+      );
+      expect(
+        items().firstWhere((e) => e.eventId == 'input').executionOwnerEventId,
+        'owner',
+      );
+      await service.handleDownstreamForTest(packet('queue_snapshot', snapshot));
+      expect(items().where((e) => e.canStopTurn).single.eventId, 'owner');
+    },
+  );
+
   group('_parseQueueItem 新字段解析（event_state 通道）', () {
     test('content/held/held_reason 正常解析', () async {
       final service = ImService();
