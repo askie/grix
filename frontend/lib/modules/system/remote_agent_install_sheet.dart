@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import '../../data/models/connector_admin_model.dart';
 import '../../data/providers/agent_service.dart';
 import '../../shared/utils/toast_util.dart';
 import '../../shared/widgets/app_dialog_style.dart';
+import 'agent_client_logo.dart';
 import 'agent_client_type_meta.dart';
 import 'agent_create_completion.dart';
 import 'agent_session_handoff.dart';
@@ -502,7 +502,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
               ),
               const SizedBox(width: 8),
               if (meta != null) ...[
-                _ClientTypeLogo(meta: meta, size: 18),
+                AgentClientLogo(meta.clientType, size: 18),
                 const SizedBox(width: 6),
               ],
               Expanded(
@@ -594,6 +594,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
         key: Key('remote-install-${item.agentType}'),
         contentPadding: EdgeInsets.zero,
         enabled: !blocked,
+        leading: AgentClientLogo(item.agentType),
         title: Text(meta?.label ?? item.label),
         subtitle: busy && _busyMessage.isNotEmpty
             ? Column(
@@ -678,7 +679,7 @@ class _ChannelPickerSheet extends StatelessWidget {
                       key: Key('remote-install-channel-${agent.id}'),
                       leading: meta == null
                           ? const Icon(Icons.smart_toy_outlined, size: 24)
-                          : _ClientTypeLogo(meta: meta, size: 24),
+                          : AgentClientLogo(meta.clientType),
                       title: Text(
                         agent.agentName,
                         overflow: TextOverflow.ellipsis,
@@ -735,45 +736,6 @@ class _OnlineDot extends StatelessWidget {
         color: online
             ? Colors.green
             : theme.colorScheme.onSurface.withValues(alpha: 0.3),
-      ),
-    );
-  }
-}
-
-/// 客户端类型图标。SVG 先按 96px 画再缩到目标尺寸：macOS Impeller 直接以很小的
-/// 像素尺寸栅格化复杂 SVG 会出问题，与 agent_client_toolbar_view 的做法一致。
-class _ClientTypeLogo extends StatelessWidget {
-  const _ClientTypeLogo({required this.meta, required this.size});
-
-  final AgentClientTypeMeta meta;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    if (meta.requiresOptIn) return Icon(Icons.terminal, size: size);
-    if (!meta.logoAsset.endsWith('.svg')) {
-      return Image.asset(
-        meta.logoAsset,
-        width: size,
-        height: size,
-        fit: BoxFit.contain,
-      );
-    }
-    return SizedBox(
-      width: size,
-      height: size,
-      child: FittedBox(
-        fit: BoxFit.contain,
-        child: SvgPicture.asset(
-          meta.logoAsset,
-          width: 96,
-          height: 96,
-          fit: BoxFit.contain,
-          colorFilter: meta.monochrome
-              ? ColorFilter.mode(theme.colorScheme.onSurface, BlendMode.srcIn)
-              : null,
-        ),
       ),
     );
   }

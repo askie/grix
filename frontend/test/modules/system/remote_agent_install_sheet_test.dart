@@ -8,6 +8,7 @@ import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/data/providers/auth_service.dart';
 import 'package:grix/data/providers/im_service.dart';
 import 'package:grix/data/providers/session_service.dart';
+import 'package:grix/modules/system/agent_client_logo.dart';
 import 'package:grix/modules/system/remote_agent_install_sheet.dart';
 
 class _FakeAuthService extends AuthService {
@@ -213,6 +214,8 @@ void main() {
       ListTile row(String type) =>
           tester.widget<ListTile>(find.byKey(Key('remote-install-$type')));
       expect(row('kilo').enabled, isTrue);
+      expect((row('kilo').leading as AgentClientLogo).clientType, 'kilo');
+      expect((row('aider').leading as AgentClientLogo).clientType, 'aider');
       expect(row('aider').onTap, isNull);
       expect(row('mimo').onTap, isNull);
       expect(row('cline').enabled, isTrue);

@@ -3,6 +3,7 @@ import 'package:grix/app/themes/app_theme.dart';
 import 'package:get/get.dart';
 
 import '../../data/providers/agent_service.dart';
+import '../system/agent_client_logo.dart';
 import 'controllers/agent_quick_onboard_controller.dart';
 
 /// One question → paste one task → chat. See [AgentQuickOnboardController].
@@ -132,11 +133,7 @@ class AgentQuickOnboardView extends GetView<AgentQuickOnboardController> {
                   color: theme.colorScheme.primary.withValues(alpha: 0.09),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  Icons.terminal_rounded,
-                  size: 22,
-                  color: theme.colorScheme.primary,
-                ),
+                child: Center(child: AgentClientLogo(type, size: 24)),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -389,6 +386,7 @@ class AgentQuickOnboardView extends GetView<AgentQuickOnboardController> {
                         child: ListTile(
                           key: Key('quick-onboard-type-option-$type'),
                           selected: isSelected,
+                          leading: AgentClientLogo(type),
                           title: Text(guide.label),
                           subtitle: guide.intro.trim().isEmpty
                               ? null

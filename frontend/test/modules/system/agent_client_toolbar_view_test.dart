@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:grix/app/translations/app_translations.dart';
 import 'package:grix/data/models/connector_admin_model.dart';
 import 'package:grix/data/providers/agent_service.dart';
+import 'package:grix/modules/system/agent_client_logo.dart';
 import 'package:grix/modules/system/agent_client_toolbar_view.dart';
 import 'package:grix/modules/system/grix_connector_service.dart';
 
@@ -45,6 +46,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<AgentClientLogo>(find.byType(AgentClientLogo))
+            .map((logo) => logo.clientType),
+        containsAll(['kilo', 'aider']),
+      );
       await tester.tap(find.text('Kilo Code'));
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.download_rounded), findsOneWidget);

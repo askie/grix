@@ -2,13 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:grix/app/themes/app_theme.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
 
 import '../../app/scroll/horizontal_drag_scroll_behavior.dart';
 import '../../data/providers/agent_service.dart';
 import '../../shared/utils/toast_util.dart';
 import '../../shared/widgets/app_dialog_style.dart';
+import 'agent_client_logo.dart';
 import 'agent_client_type_meta.dart';
 import 'agent_create_completion.dart';
 import 'agent_installer_view.dart';
@@ -354,38 +354,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
     final theme = Theme.of(context);
     final plateless = meta.selfContained;
     final logoSize = showBackground && !plateless ? size * 0.62 : size;
-    final ColorFilter? monoFilter = meta.monochrome
-        ? ColorFilter.mode(theme.colorScheme.onSurface, BlendMode.srcIn)
-        : null;
-    final Widget image;
-    if (meta.requiresOptIn) {
-      image = Icon(Icons.terminal, size: logoSize);
-    } else if (meta.logoAsset.endsWith('.svg')) {
-      // Render SVG at a larger internal size and let FittedBox scale down.
-      // macOS Impeller has issues rasterizing complex SVGs at very small
-      // pixel sizes; rendering at 96px then scaling avoids that.
-      image = SizedBox(
-        width: logoSize,
-        height: logoSize,
-        child: FittedBox(
-          fit: BoxFit.contain,
-          child: SvgPicture.asset(
-            meta.logoAsset,
-            width: 96,
-            height: 96,
-            fit: BoxFit.contain,
-            colorFilter: monoFilter,
-          ),
-        ),
-      );
-    } else {
-      image = Image.asset(
-        meta.logoAsset,
-        width: logoSize,
-        height: logoSize,
-        fit: BoxFit.contain,
-      );
-    }
+    final image = AgentClientLogo(meta.clientType, size: logoSize);
     if (!showBackground) {
       return SizedBox(
         width: size,

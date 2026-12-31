@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:grix/app/themes/app_theme.dart';
 import 'package:get/get.dart';
 
+import '../system/agent_client_logo.dart';
 import 'controllers/agent_connection_setup_controller.dart';
 
 class AgentConnectionSetupView extends GetView<AgentConnectionSetupController> {
@@ -398,6 +399,10 @@ class AgentConnectionSetupView extends GetView<AgentConnectionSetupController> {
           ),
           child: Row(
             children: [
+              if (selected != null) ...[
+                AgentClientLogo(selected.type, size: 20),
+                const SizedBox(width: 10),
+              ],
               Expanded(
                 child: Text(
                   selected?.label ?? 'ai_agent_api_install_type_unavailable'.tr,
@@ -459,6 +464,7 @@ class AgentConnectionSetupView extends GetView<AgentConnectionSetupController> {
                         child: ListTile(
                           key: Key('agent-setup-guide-option-$type'),
                           selected: isSelected,
+                          leading: AgentClientLogo(type),
                           title: Text(guide.label),
                           subtitle: guide.intro.trim().isEmpty
                               ? null

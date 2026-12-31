@@ -9,6 +9,7 @@ import '../../shared/utils/toast_util.dart';
 import '../../shared/widgets/app_dialog_style.dart';
 import '../../shared/widgets/multi_locale_text_field.dart';
 import '../../shared/widgets/session_avatar.dart';
+import '../system/agent_client_logo.dart';
 import 'controllers/agent_category_manage_controller.dart';
 import 'controllers/agent_create_controller.dart';
 import 'models/agent_install_task.dart';
@@ -1002,6 +1003,13 @@ class AgentCreateView extends GetView<AgentCreateController> {
             enableInteractiveSelection: false,
             decoration: InputDecoration(
               labelText: 'ai_agent_api_install_type_label'.tr,
+              prefixIcon: selectedType == null
+                  ? null
+                  : Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: AgentClientLogo(selectedType, size: 20),
+                    ),
               hintText: isLoading
                   ? 'ai_agent_api_install_type_loading'.tr
                   : 'ai_agent_api_install_type_hint'.tr,
@@ -1118,6 +1126,7 @@ class AgentCreateView extends GetView<AgentCreateController> {
                   final type = guide.type.trim();
                   final isSelected = type == selectedType;
                   return Material(type: MaterialType.transparency, child: ListTile(
+                    leading: AgentClientLogo(type),
                     title: Text(guide.label),
                     subtitle: guide.intro.trim().isNotEmpty
                         ? Text(
