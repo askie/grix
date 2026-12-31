@@ -2,6 +2,7 @@ import 'package:get/get.dart';
 
 import '../../data/models/connector_admin_model.dart';
 import '../../data/providers/im_service.dart';
+import 'agent_client_type_meta.dart';
 
 /// 手机端的「连接器管理」客户端。
 ///
@@ -21,18 +22,23 @@ class ConnectorAdminClient {
       agentId: channelAgentId,
       op: 'list_installable',
     );
-    if (result is! Map) return const ConnectorInstallableList();
-    return ConnectorInstallableList.fromJson(Map<String, dynamic>.from(result));
+    return ConnectorInstallableList.fromResponse(result);
   }
 
   /// 触发安装。连接器是异步受理：立即回 {agentType, status:"started"}，
   /// 已经在装则回 in_progress；两种都表示"已受理"，进度用 [installProgress] 轮询。
   Future<void> install(String agentType) async {
-    await _im.requestConnectorAdmin(
+    final result = await _im.requestConnectorAdmin(
       agentId: channelAgentId,
       op: 'install',
       args: {'agent_type': agentType},
     );
+    if (systemAgentClientTypeMeta(agentType)?.requiresOptIn == true &&
+        (result is! Map ||
+            result['agentType'] != agentType ||
+            !const {'started', 'in_progress'}.contains(result['status']))) {
+      throw ConnectorAdminException('agent_installer_request_failed'.tr);
+    }
   }
 
   Future<ConnectorInstallProgress> installProgress(String agentType) async {
@@ -41,6 +47,12 @@ class ConnectorAdminClient {
       op: 'install_progress',
       args: {'agent_type': agentType},
     );
+    if (systemAgentClientTypeMeta(agentType)?.requiresOptIn == true &&
+        (result is! Map ||
+            result['agentType'] != agentType ||
+            result['status'] is! String)) {
+      throw ConnectorAdminException('agent_installer_request_failed'.tr);
+    }
     if (result is! Map) {
       return const ConnectorInstallProgress(status: 'unknown');
     }

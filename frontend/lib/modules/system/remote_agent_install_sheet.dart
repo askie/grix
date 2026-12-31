@@ -140,14 +140,11 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
       final list = results[0] as ConnectorInstallableList;
       final catalog = results[1] as AgentApiInstallGuideCatalog?;
       final enabled = catalog?.enabledTypeSet;
-      final agents = enabled == null
-          ? list.agents
-          : list.agents
-                .where(
-                  (item) =>
-                      enabled.contains(item.agentType.trim().toLowerCase()),
-                )
-                .toList();
+      final agents = list.agents.where((item) {
+        final type = item.agentType.trim().toLowerCase();
+        return enabled?.contains(type) ??
+            (systemAgentClientTypeMeta(type)?.requiresOptIn != true);
+      }).toList();
       setState(() {
         _installable = agents;
         _loading = false;
@@ -161,9 +158,15 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     }
   }
 
+  bool _needsManualInstall(ConnectorInstallableAgent item) =>
+      !item.installed &&
+      !item.canInstall(
+        optIn: systemAgentClientTypeMeta(item.agentType)?.requiresOptIn == true,
+      );
+
   /// 一行的完整流程：未装先装并轮询进度，装好后起名字，再让后端建 agent。
   Future<void> _installAndCreate(ConnectorInstallableAgent item) async {
-    if (_busyType.isNotEmpty) return;
+    if (_busyType.isNotEmpty || _needsManualInstall(item)) return;
     final gen = ++_generation;
 
     if (!item.installed) {
@@ -190,7 +193,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
         _busyProgress = 1;
       });
       // 装完把列表刷成"已安装"，用户中途退出再进来状态也是对的。
-      unawaited(_refreshInstalledState(item.agentType));
+      unawaited(_refreshInstalledState(item.agentType, gen));
     } else {
       setState(() {
         _busyType = item.agentType;
@@ -343,10 +346,10 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     }
   }
 
-  Future<void> _refreshInstalledState(String agentType) async {
+  Future<void> _refreshInstalledState(String agentType, int gen) async {
     try {
       final list = await _client.listInstallable();
-      if (!mounted) return;
+      if (!mounted || gen != _generation) return;
       final allowed = {
         for (final item in _installable) item.agentType.trim().toLowerCase(),
       };
@@ -359,7 +362,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
       });
     } catch (_) {
       // 刷新失败不影响主流程：这一行的状态下次打开时会对齐。
-      if (!mounted) return;
+      if (!mounted || gen != _generation) return;
       setState(() {
         _installable = _installable
             .map(
@@ -583,7 +586,8 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
   Widget _buildRow(ThemeData theme, ConnectorInstallableAgent item) {
     final busy = _busyType == item.agentType;
     final meta = systemAgentClientTypeMeta(item.agentType);
-    final blocked = _busyType.isNotEmpty && !busy;
+    final manual = _needsManualInstall(item);
+    final blocked = manual || (_busyType.isNotEmpty && !busy);
     return Material(
       type: MaterialType.transparency,
       child: ListTile(
@@ -603,6 +607,8 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
             : Text(
                 item.installed
                     ? 'remote_install_installed'.tr
+                    : manual
+                    ? 'system_manual_install_required'.tr
                     : 'remote_install_not_installed'.tr,
                 style: TextStyle(
                   fontSize: 12,
@@ -616,7 +622,11 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : Icon(
-                item.installed ? Icons.add_rounded : Icons.download_rounded,
+                item.installed
+                    ? Icons.add_rounded
+                    : manual
+                    ? Icons.terminal
+                    : Icons.download_rounded,
                 size: 20,
               ),
         onTap: blocked || busy ? null : () => _installAndCreate(item),
@@ -741,7 +751,7 @@ class _ClientTypeLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (meta.manualOnly) return Icon(Icons.terminal, size: size);
+    if (meta.requiresOptIn) return Icon(Icons.terminal, size: size);
     if (!meta.logoAsset.endsWith('.svg')) {
       return Image.asset(
         meta.logoAsset,

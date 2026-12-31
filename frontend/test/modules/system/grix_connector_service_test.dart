@@ -1,7 +1,66 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grix/modules/system/grix_connector_service.dart';
 
+class _InstallAdapter implements HttpClientAdapter {
+  Object? reply;
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    expect(options.path, endsWith('/api/install'));
+    return ResponseBody.fromString(
+      jsonEncode(reply),
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+}
+
 void main() {
+  test(
+    'opt-in POST requires completed installation of the requested CLI',
+    () async {
+      final adapter = _InstallAdapter();
+      final service = GrixConnectorService()..httpAdapter = adapter;
+      const completed = {'agentType': 'kilo', 'ok': true, 'phase': 'completed'};
+      for (final response in [
+        'bad response',
+        {'ok': true},
+        {...completed, 'phase': 'failed'},
+        {...completed, 'agentType': 'cline'},
+        {
+          ...completed,
+          'dryRun': {'installCommand': 'preview'},
+        },
+        {
+          ...completed,
+          'ok': false,
+          'error': {'message': 'failed verification'},
+        },
+      ]) {
+        adapter.reply = response;
+        expect(await service.installAgentViaApi('kilo'), isFalse);
+      }
+      expect(service.lastError.value, 'failed verification');
+      adapter.reply = completed;
+      expect(await service.installAgentViaApi('kilo'), isTrue);
+      expect(service.lastError.value, isEmpty);
+      adapter.reply = {'ok': true};
+      expect(await service.installAgentViaApi('claude'), isTrue);
+    },
+  );
+
   group('GrixConnectorService.connectorPresenceCommand', () {
     test('uses Windows command discovery under cmd.exe', () {
       expect(

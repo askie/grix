@@ -8,6 +8,7 @@ import (
 
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/systemsetting"
 	wsagentapi "github.com/askie/grix/backend/internal/ws/agentapi"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
@@ -427,5 +428,35 @@ func TestHandleAgentConnectorAdmin_CreateAgentKeepsAgentOnSuccess(t *testing.T) 
 	agent, found := loadConnectorAdminAgentByName(t, ownerID, "keep-me")
 	if !found || agent.Status == 3 {
 		t.Fatalf("created agent should survive a successful add_agent: found=%v", found)
+	}
+}
+
+func TestConnectorAdminInstallRequiresOptIn(t *testing.T) {
+	cleanup := setupSendMsgTest(t)
+	defer cleanup()
+	systemsetting.InvalidateAgentClientTypesSettingsCache()
+	defer systemsetting.InvalidateAgentClientTypesSettingsCache()
+	var dispatched []string
+	stubConnectorAdminDispatch(t, func(op string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+		dispatched = append(dispatched, connectorAdminArgString(args, "agent_type"))
+		return &wsagentapi.ConnectorAdminResult{}, nil
+	})
+	install := func(id string) string {
+		return runConnectorAdminPassthrough(nil, 1, 2, connectorAdminOpInstall, map[string]any{"agent_type": id}).ErrorCode
+	}
+	for _, p := range model.CLIProfiles() {
+		if code := install(" " + p.ID + " "); code != "forbidden" {
+			t.Errorf("%s: %s", p.ID, code)
+		}
+	}
+	if len(dispatched) != 0 || install("") != "invalid_payload" {
+		t.Fatalf("unexpected dispatch: %v", dispatched)
+	}
+	if err := systemsetting.SaveAgentClientTypesSettings(systemsetting.AgentClientTypesSettings{Enabled: []string{"kilo", "claude"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if install(" KILO ") != "" || install("claude") != "" || install("mimo") != "forbidden" ||
+		len(dispatched) != 2 || dispatched[0] != "kilo" || dispatched[1] != "claude" {
+		t.Fatalf("unexpected dispatch after opt-in: %v", dispatched)
 	}
 }

@@ -248,6 +248,36 @@ void main() {
 
   group('switchType', () {
     test(
+      'only switches to an opt-in guide after the server confirms its type',
+      () async {
+        final service = _FakeAgentService()
+          ..guideCatalog = _catalog
+          ..createResult = _agent(apiKey: 'secret');
+        final controller = _controller(service);
+        await controller.loadInstallGuides();
+        controller.installGuides.add(
+          const AgentApiInstallGuide(
+            type: 'kilo',
+            label: 'Kilo Code',
+            copyTemplate: 'kilo {{api_key}}',
+          ),
+        );
+        await controller.selectTypeAndCreate('claude');
+        await controller.switchType('kilo');
+        expect(controller.selectedType.value, 'claude');
+        service.updateResult = _agent();
+        await controller.switchType('kilo');
+        expect(controller.installTask, contains('as claude'));
+        service.updateResult = _agent(clientType: 'kilo');
+        await controller.switchType('kilo');
+        expect(controller.installTask, 'kilo secret');
+        service.updateResult = null;
+        await controller.switchType('codex');
+        expect(controller.selectedType.value, 'kilo');
+      },
+    );
+
+    test(
       'swaps the template instantly and never creates a second agent',
       () async {
         final service = _FakeAgentService()

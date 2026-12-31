@@ -8,6 +8,7 @@ import '../../../data/providers/im_service.dart';
 import '../../../data/providers/session_service.dart';
 import '../../../shared/utils/toast_util.dart';
 import '../../chat/services/chat_route_navigator.dart';
+import '../../system/agent_client_type_meta.dart';
 import '../models/agent_install_task.dart';
 
 typedef QuickOnboardClipboardWriter = Future<void> Function(String text);
@@ -82,6 +83,8 @@ class AgentQuickOnboardController extends GetxController {
 
   final isLoadingGuides = false.obs;
   final isCreating = false.obs;
+  final _switching = false.obs;
+  int _typeRevision = 0;
   final isRefreshing = false.obs;
   final isNavigating = false.obs;
   final pollTimedOut = false.obs;
@@ -119,13 +122,15 @@ class AgentQuickOnboardController extends GetxController {
     return null;
   }
 
-  String get installTask => resolveAgentInstallTask(
-    template: selectedGuide?.copyTemplate ?? '',
-    agentName: currentAgent?.agentName ?? '',
-    agentId: agentId.value,
-    apiKey: apiKey.value,
-    apiEndpoint: apiEndpoint.value,
-  );
+  String get installTask => _switching.value
+      ? ''
+      : resolveAgentInstallTask(
+          template: selectedGuide?.copyTemplate ?? '',
+          agentName: currentAgent?.agentName ?? '',
+          agentId: agentId.value,
+          apiKey: apiKey.value,
+          apiEndpoint: apiEndpoint.value,
+        );
 
   bool get hasInstallTask => installTask.isNotEmpty;
 
@@ -216,7 +221,10 @@ class AgentQuickOnboardController extends GetxController {
     if (type == _normalizeType(selectedType.value)) {
       return;
     }
-    selectedType.value = type;
+    if (_switching.value) return;
+    final requiresConfirmation =
+        systemAgentClientTypeMeta(type)?.requiresOptIn == true ||
+        systemAgentClientTypeMeta(current.agentClientType)?.requiresOptIn == true;
 
     final updates = <String, dynamic>{'agent_client_type': type};
     final autoNamed =
@@ -225,15 +233,32 @@ class AgentQuickOnboardController extends GetxController {
     if (autoNamed) {
       updates['agent_name'] = _dedupName(_labelOf(guide));
     }
-    final updated = await agentService.updateAgent(current.id, updates);
-    if (updated != null) {
-      _applyAgent(updated);
-      if (autoNamed) {
-        _autoAssignedName = updated.agentName.trim();
+    _switching.value = true;
+    _typeRevision++;
+    try {
+      final updated = await agentService.updateAgent(current.id, updates);
+      if (isClosed ||
+          currentAgent?.id != current.id ||
+          step.value != QuickOnboardStep.install) {
+        return;
       }
+      // Opt-in profiles require an exact server-side binding. Keep the
+      // offline template fallback only for stable CLI switches.
+      if (requiresConfirmation &&
+          (updated == null ||
+              updated.id != current.id ||
+              _normalizeType(updated.agentClientType) != type)) {
+        _showToast('ai_agents_update_failed'.tr, isError: true);
+        return;
+      }
+      selectedType.value = type;
+      if (updated != null) {
+        _applyAgent(updated);
+        if (autoNamed) _autoAssignedName = updated.agentName.trim();
+      }
+    } finally {
+      _switching.value = false;
     }
-    // On failure the swapped template keeps working — the client type on the
-    // backend is cosmetic for the install task itself, so stay quiet.
   }
 
   Future<void> copyInstallTask() async {
@@ -256,13 +281,14 @@ class AgentQuickOnboardController extends GetxController {
 
   Future<void> _refreshAgentOnce() async {
     final id = agentId.value.trim();
-    if (id.isEmpty || isRefreshing.value) {
+    if (id.isEmpty || isRefreshing.value || _switching.value) {
       return;
     }
+    final revision = _typeRevision;
     isRefreshing.value = true;
     try {
       final refreshed = await agentService.getAgent(id);
-      if (isClosed) {
+      if (isClosed || revision != _typeRevision) {
         return;
       }
       if (refreshed != null) {

@@ -60,6 +60,7 @@ class ConnectorInstallableAgent {
     this.description = '',
     this.version = '',
     this.installed = false,
+    this.supported,
     this.installCommand = '',
     this.prerequisites = const [],
   });
@@ -69,6 +70,9 @@ class ConnectorInstallableAgent {
   final String description;
   final String version;
   final bool installed;
+  // Older connectors omit this flag. Only legacy types can assume support.
+  final bool? supported;
+  bool canInstall({required bool optIn}) => supported ?? !optIn;
 
   /// 连接器会执行的安装命令（注册表里的静态信息），不支持的平台为空。
   /// 只用于安装失败后向通道 agent 求助时说清现场，UI 不展示。
@@ -89,6 +93,9 @@ class ConnectorInstallableAgent {
       description: json['description']?.toString() ?? '',
       version: json['version']?.toString() ?? '',
       installed: json['installed'] == true,
+      supported: json.containsKey('supported')
+          ? json['supported'] == true
+          : null,
       installCommand: json['installCommand']?.toString() ?? '',
       prerequisites: json['prerequisites'] is List
           ? (json['prerequisites'] as List)
@@ -106,6 +113,16 @@ class ConnectorInstallableList {
 
   final String platform;
   final List<ConnectorInstallableAgent> agents;
+
+  factory ConnectorInstallableList.fromResponse(dynamic data) {
+    if (data is List) {
+      return ConnectorInstallableList.fromJson({'agents': data});
+    }
+    if (data is Map) {
+      return ConnectorInstallableList.fromJson(Map<String, dynamic>.from(data));
+    }
+    return const ConnectorInstallableList();
+  }
 
   factory ConnectorInstallableList.fromJson(Map<String, dynamic> json) {
     final raw = json['agents'];

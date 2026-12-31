@@ -9,8 +9,10 @@ import 'package:get/get.dart' hide Response;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../data/models/connector_admin_model.dart';
 import '../../platform/platform_capability.dart';
 import '../../shared/utils/toast_util.dart';
+import 'agent_client_type_meta.dart';
 import 'node_runtime_installer.dart';
 
 /// grix-connector 本地 Admin API 服务
@@ -1800,17 +1802,14 @@ class GrixConnectorService extends GetxService {
   // ==================== Install API ====================
 
   /// GET /api/install → 获取可安装 agent 列表
-  Future<List<InstallableAgent>> listInstallable() async {
+  Future<List<ConnectorInstallableAgent>> listInstallable() async {
     try {
       final resp = await _dio.get(
         '$_adminBase/api/install',
         options: Options(receiveTimeout: const Duration(seconds: 10)),
       );
       if (resp.statusCode == 200) {
-        final list = resp.data as List? ?? [];
-        return list
-            .map((a) => InstallableAgent.fromJson(a as Map<String, dynamic>))
-            .toList();
+        return ConnectorInstallableList.fromResponse(resp.data).agents;
       }
     } catch (e) {
       debugPrint('[listInstallable] error: $e');
@@ -1825,9 +1824,21 @@ class GrixConnectorService extends GetxService {
       final resp = await _dio.post(
         '$_adminBase/api/install',
         data: {'agentType': agentType},
-        options: Options(receiveTimeout: const Duration(seconds: 120)),
+        // POST waits for prerequisite checks, registry retries and verification.
+        options: Options(receiveTimeout: const Duration(minutes: 10)),
       );
-      if (resp.statusCode == 200 || resp.statusCode == 201) {
+      final data = resp.data;
+      final optIn = systemAgentClientTypeMeta(agentType)?.requiresOptIn == true;
+      // New profiles are only supported by connectors returning a verified
+      // result. Preserve older connectors' response shapes for stable types.
+      final completed = optIn
+          ? data is Map &&
+                data['agentType'] == agentType &&
+                data['ok'] == true &&
+                data['phase'] == 'completed' &&
+                data['dryRun'] == null
+          : data is! Map || data['ok'] != false;
+      if ((resp.statusCode == 200 || resp.statusCode == 201) && completed) {
         return true;
       }
       lastError.value =
@@ -2490,29 +2501,6 @@ class PrerequisiteResult {
 }
 
 // ==================== Install 数据模型 ====================
-
-/// 可安装的 agent 信息
-class InstallableAgent {
-  final String agentType;
-  final String label;
-  final String? description;
-  final String? version;
-
-  const InstallableAgent({
-    required this.agentType,
-    required this.label,
-    this.description,
-    this.version,
-  });
-
-  factory InstallableAgent.fromJson(Map<String, dynamic> json) =>
-      InstallableAgent(
-        agentType: json['agentType'] ?? json['agent_type'] ?? '',
-        label: json['label'] ?? '',
-        description: json['description'],
-        version: json['version'],
-      );
-}
 
 /// 安装进度
 class InstallProgress {

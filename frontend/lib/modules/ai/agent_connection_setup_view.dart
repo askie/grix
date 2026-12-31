@@ -387,7 +387,7 @@ class AgentConnectionSetupView extends GetView<AgentConnectionSetupController> {
     return Semantics(
       button: true,
       label: 'ai_agent_api_install_type_label'.tr,
-      value: selected?.label ?? '',
+      value: selected?.label ?? 'ai_agent_api_install_type_unavailable'.tr,
       child: InkWell(
         key: const Key('agent-setup-guide-selector'),
         onTap: () => _openGuidePicker(context),
@@ -400,7 +400,7 @@ class AgentConnectionSetupView extends GetView<AgentConnectionSetupController> {
             children: [
               Expanded(
                 child: Text(
-                  selected?.label ?? '',
+                  selected?.label ?? 'ai_agent_api_install_type_unavailable'.tr,
                   key: const Key('agent-setup-guide-selector-label'),
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodyLarge,

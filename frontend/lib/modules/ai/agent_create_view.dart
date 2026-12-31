@@ -11,6 +11,7 @@ import '../../shared/widgets/multi_locale_text_field.dart';
 import '../../shared/widgets/session_avatar.dart';
 import 'controllers/agent_category_manage_controller.dart';
 import 'controllers/agent_create_controller.dart';
+import 'models/agent_install_task.dart';
 import 'widgets/agent_introduction_expanded_input.dart';
 import 'widgets/contact_agent_picker_sheet.dart';
 
@@ -1065,7 +1066,10 @@ class AgentCreateView extends GetView<AgentCreateController> {
             else
               _buildReadonlyField(
                 context,
-                value: _resolveGuideTemplate(selectedGuide.contentTemplate),
+                value: _resolveGuideTemplate(
+                  selectedGuide.contentTemplate,
+                  preview: true,
+                ),
                 copyValue: _resolveGuideTemplate(selectedGuide.contentTemplate),
                 copyButtonKey: const Key('agent_api_install_guide_copy_button'),
               ),
@@ -1282,47 +1286,18 @@ class AgentCreateView extends GetView<AgentCreateController> {
     ].join('\n');
   }
 
-  String _resolveGuideTemplate(String template) {
-    if (template.trim().isEmpty) {
-      return '';
-    }
-
-    var resolved = template;
-    final replacements = <String, String>{
-      // The backend task writes the Agent name into the connector config, so a
-      // missed substitution here would land a literal "{{agent_name}}" in the
-      // user's agents.json.
-      'agent_name': _resolveGuidePlaceholderValue(
-        controller.nameController.text,
-        'ai_agent_name'.tr,
-      ),
-      'agent_id': _resolveGuidePlaceholderValue(
-        controller.apiAgentId.value,
-        'ai_agent_api_agent_id'.tr,
-      ),
-      'api_endpoint': _resolveGuidePlaceholderValue(
-        controller.apiEndpoint.value,
-        'ai_agent_api_endpoint'.tr,
-      ),
-      'api_key': _resolveGuidePlaceholderValue(
-        controller.apiKey.value,
-        'ai_agent_api_key'.tr,
-      ),
-    };
-
-    replacements.forEach((key, value) {
-      resolved = resolved.replaceAll('{{$key}}', value);
-    });
-    return resolved;
-  }
-
-  String _resolveGuidePlaceholderValue(String rawValue, String label) {
-    final normalizedValue = rawValue.trim();
-    if (normalizedValue.isNotEmpty) {
-      return normalizedValue;
-    }
-    return '<$label>';
-  }
+  String _resolveGuideTemplate(
+    String template, {
+    bool preview = false,
+  }) => resolveAgentInstallTask(
+    template: template,
+    agentName: controller.nameController.text,
+    agentId: controller.apiAgentId.value,
+    apiEndpoint: controller.apiEndpoint.value,
+    apiKey: preview && controller.apiKey.value.trim().isEmpty
+        ? '<${'ai_agent_api_key'.tr}>'
+        : controller.apiKey.value,
+  );
 
   Future<void> _copyToClipboard(String value) async {
     await Clipboard.setData(ClipboardData(text: value));

@@ -72,6 +72,42 @@ void main() {
     expect(im.calls.single['args'], {'agent_type': 'codex'});
   });
 
+  test(
+    'opt-in installs require an acknowledgement and matching progress',
+    () async {
+      final rejected = throwsA(isA<ConnectorAdminException>());
+      for (final reply in [
+        null,
+        {'agentType': 'cline', 'status': 'started'},
+        {'agentType': 'kilo', 'status': 'failed'},
+      ]) {
+        im.nextResult = reply;
+        await expectLater(client.install('kilo'), rejected);
+      }
+      for (final status in ['started', 'in_progress']) {
+        im.nextResult = {'agentType': 'kilo', 'status': status};
+        await client.install('kilo');
+      }
+      im.nextResult = {'agentType': 'cline', 'status': 'done'};
+      await expectLater(client.installProgress('kilo'), rejected);
+      im.nextResult = {'agentType': 'kilo', 'status': 'unknown'};
+      expect((await client.installProgress('kilo')).isUnknown, isTrue);
+    },
+  );
+
+  test(
+    'legacy install catalog keeps stable types and requires opt-in support',
+    () async {
+      im.nextResult = [
+        {'agent_type': 'codex'},
+        {'agentType': 'kilo'},
+      ];
+      final list = await client.listInstallable();
+      expect(list.agents.first.canInstall(optIn: false), isTrue);
+      expect(list.agents.last.canInstall(optIn: true), isFalse);
+    },
+  );
+
   test('installProgress falls back to unknown on a malformed result', () async {
     im.nextResult = 'nonsense';
 

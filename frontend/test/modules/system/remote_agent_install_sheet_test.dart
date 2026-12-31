@@ -26,6 +26,7 @@ class _FakeAgentService extends AgentService {
   Future<AgentApiInstallGuideCatalog?> getAgentApiInstallGuides() async {
     return const AgentApiInstallGuideCatalog(
       defaultType: 'codex',
+      enabledClientTypes: ['codex', 'kilo', 'mimo', 'aider', 'cline'],
       list: [
         AgentApiInstallGuide(
           type: 'codex',
@@ -62,10 +63,12 @@ class _ScriptedImService extends ImService {
   _ScriptedImService({
     required this.progressStatus,
     this.installedAfterInstall = false,
+    this.extra = const [],
     this.progressError = '',
     this.progressOutputTail = '',
   });
 
+  final List<Map<String, dynamic>> extra;
   final String progressStatus;
   final bool installedAfterInstall;
   final String progressError;
@@ -91,6 +94,7 @@ class _ScriptedImService extends ImService {
         return {
           'platform': 'darwin',
           'agents': [
+            ...extra,
             {
               'agentType': 'codex',
               'label': 'Codex',
@@ -190,6 +194,32 @@ void main() {
   });
 
   tearDown(Get.reset);
+
+  testWidgets(
+    'requires explicit install support, preserves manual installs and filters disabled types',
+    (tester) async {
+      final im = _ScriptedImService(
+        progressStatus: 'done',
+        extra: [
+          {'agentType': 'kilo', 'supported': true},
+          {'agentType': 'aider', 'supported': false},
+          {'agentType': 'mimo'},
+          {'agentType': 'cline', 'supported': false, 'installed': true},
+          {'agentType': 'amp', 'supported': true},
+        ],
+      );
+      Get.put<ImService>(im);
+      await openSheet(tester);
+      ListTile row(String type) =>
+          tester.widget<ListTile>(find.byKey(Key('remote-install-$type')));
+      expect(row('kilo').enabled, isTrue);
+      expect(row('aider').onTap, isNull);
+      expect(row('mimo').onTap, isNull);
+      expect(row('cline').enabled, isTrue);
+      expect(find.byKey(const Key('remote-install-amp')), findsNothing);
+      expect(im.ops, ['list_installable']);
+    },
+  );
 
   testWidgets('lists installable types from the {platform, agents} envelope', (
     tester,

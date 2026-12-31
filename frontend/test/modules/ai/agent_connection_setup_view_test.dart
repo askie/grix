@@ -191,6 +191,18 @@ void main() {
     expect(copiedText, contains('"client_type": "claude"'));
   });
 
+  test('disabled opt-in profile never defaults to Claude credentials', () async {
+    final controller = AgentConnectionSetupController(
+      agentService: _FakeAgentService()..guideCatalog = _guideCatalog,
+      initialArguments: <String, dynamic>{
+        'agent': _agent(agentClientType: 'kilo'),
+      },
+    );
+    await controller.initialize();
+    expect(controller.selectedClientType, isEmpty);
+    expect(controller.installTask, isEmpty);
+  });
+
   test(
     'keeps every client type the backend serves, including openclaw and hermes',
     () async {

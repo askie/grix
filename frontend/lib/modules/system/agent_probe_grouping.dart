@@ -45,7 +45,7 @@ List<AgentProbeGroup> buildAgentProbeGroups(
 
   final groups = <AgentProbeGroup>[];
   for (final meta in kSystemAgentClientTypeMetaByType.values) {
-    if (meta.manualOnly && allowed?.contains(meta.clientType) != true) continue;
+    if (meta.requiresOptIn && allowed?.contains(meta.clientType) != true) continue;
     final list = byType[meta.clientType] ?? const <AgentProbeResult>[];
     final installedClient = installedByType[meta.clientType];
     final hasProbeResults = list.isNotEmpty;

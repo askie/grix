@@ -1071,15 +1071,7 @@ func AgentAPIInstallGuideCatalog(lang string) AgentAPIInstallGuideCatalogResp {
 		if _, ok := enabled[p.ID]; !ok {
 			continue
 		}
-		def := connectorGuide(p.ID, p.Name, p.Name, p.Name, p.Command, p.Command, p.Command)
-		for lang, text := range def.CopyTemplate {
-			warning := "Experimental. Owner direct messages only. Use an isolated workspace and sign in locally. Stopping local output may leave external jobs running."
-			if strings.HasPrefix(lang, "zh") {
-				warning = "实验接入，仅限主人私聊。使用隔离工作区并在本机登录。停止本地输出后，外部任务可能仍在执行。"
-			}
-			def.CopyTemplate[lang] = warning + "\n" + text
-		}
-		defs = append(defs, def)
+		defs = append(defs, cliProfileGuide(p))
 	}
 	list := make([]AgentAPIInstallGuideResp, 0, len(defs))
 	for _, item := range defs {

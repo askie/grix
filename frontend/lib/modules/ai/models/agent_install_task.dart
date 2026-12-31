@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Resolves a backend-authored install task template into a copyable task.
 ///
 /// The template carries `{{agent_name}} / {{agent_id}} / {{api_key}} /
@@ -11,7 +13,7 @@ String resolveAgentInstallTask({
   required String apiKey,
   required String apiEndpoint,
 }) {
-  var resolved = template.trim();
+  final resolved = template.trim();
   if (resolved.isEmpty) {
     return '';
   }
@@ -21,15 +23,15 @@ String resolveAgentInstallTask({
     'api_key': apiKey.trim(),
     'api_endpoint': apiEndpoint.trim(),
   };
-  for (final entry in values.entries) {
-    final placeholder = '{{${entry.key}}}';
-    if (!resolved.contains(placeholder)) {
-      continue;
-    }
-    if (entry.value.isEmpty) {
-      return '';
-    }
-    resolved = resolved.replaceAll(placeholder, entry.value);
-  }
-  return resolved;
+  // Never scan an inserted value again: names may contain "{{api_key}}".
+  var missing = false;
+  final result = resolved.replaceAllMapped(
+    RegExp(r'("?)\{\{(agent_name|agent_id|api_key|api_endpoint)\}\}\1'),
+    (match) {
+      final value = values[match[2]]!;
+      if (value.isEmpty) missing = true;
+      return match[1] == '"' ? jsonEncode(value) : value;
+    },
+  );
+  return missing ? '' : result;
 }

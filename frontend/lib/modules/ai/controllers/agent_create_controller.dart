@@ -15,6 +15,7 @@ import '../../../shared/utils/user_image_cache_manager.dart';
 import '../../../shared/widgets/app_dialog_style.dart';
 import '../../call/call_controller.dart';
 import '../../profile/services/avatar_cropper_service.dart';
+import '../../system/agent_client_type_meta.dart';
 import '../models/agent_editor_result.dart';
 import '../models/agent_profile_draft.dart';
 import '../utils/agent_introduction_mention.dart';
@@ -779,6 +780,10 @@ class AgentCreateController extends GetxController {
     selectedApiInstallGuideType.value = normalized;
   }
 
+  bool get _preferredProfileUnavailable =>
+      systemAgentClientTypeMeta(_preferredApiInstallGuideType)?.requiresOptIn == true &&
+      !_hasApiInstallGuide(_preferredApiInstallGuideType);
+
   void _syncApiInstallGuideType(String rawClientType) {
     final normalized = _normalizeApiInstallGuideType(rawClientType);
     if (normalized.isEmpty) {
@@ -786,6 +791,10 @@ class AgentCreateController extends GetxController {
     }
     _preferredApiInstallGuideType = normalized;
     if (apiInstallGuides.isEmpty) {
+      return;
+    }
+    if (_preferredProfileUnavailable) {
+      selectedApiInstallGuideType.value = '';
       return;
     }
     selectApiInstallGuide(normalized);
@@ -797,6 +806,10 @@ class AgentCreateController extends GetxController {
       return;
     }
 
+    if (_preferredProfileUnavailable) {
+      selectedApiInstallGuideType.value = '';
+      return;
+    }
     final current = _normalizeApiInstallGuideType(
       selectedApiInstallGuideType.value,
     );

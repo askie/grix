@@ -2,10 +2,62 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:grix/app/translations/app_translations.dart';
+import 'package:grix/data/models/connector_admin_model.dart';
+import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/modules/system/agent_client_toolbar_view.dart';
 import 'package:grix/modules/system/grix_connector_service.dart';
 
+class _CatalogService extends AgentService {
+  @override
+  Future<AgentApiInstallGuideCatalog?> getAgentApiInstallGuides() async =>
+      const AgentApiInstallGuideCatalog(enabledClientTypes: ['kilo', 'aider']);
+}
+
+class _LocalConnector extends GrixConnectorService {
+  @override
+  Future<List<ConnectorInstallableAgent>> listInstallable() async =>
+      ConnectorInstallableList.fromResponse({
+        'platform': 'macos',
+        'agents': [
+          {'agentType': 'kilo', 'supported': true},
+          {'agentType': 'aider', 'supported': false},
+        ],
+      }).agents;
+}
+
 void main() {
+  testWidgets(
+    'shows install only for supported opt-in CLI and waits to offer create',
+    (tester) async {
+      Get.testMode = true;
+      Get.put<AgentService>(_CatalogService());
+      final service = _LocalConnector()
+        ..isRunning.value = true
+        ..installedClients.assignAll(const [
+          InstalledClientCommand(clientType: 'kilo', installed: false),
+          InstalledClientCommand(clientType: 'aider', installed: false),
+        ]);
+      await tester.pumpWidget(
+        GetMaterialApp(
+          translations: AppTranslations(),
+          locale: const Locale('zh', 'CN'),
+          home: Scaffold(body: AgentClientToolbarView(service: service)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Kilo Code'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.download_rounded), findsOneWidget);
+      expect(find.text('新增'), findsNothing);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Aider'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.download_rounded), findsNothing);
+      expect(find.text('新增'), findsNothing);
+    },
+  );
+
   tearDown(Get.reset);
 
   testWidgets('renders detected type and opens name-only add dialog', (

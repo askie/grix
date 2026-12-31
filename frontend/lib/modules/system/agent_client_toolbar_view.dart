@@ -36,7 +36,8 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
 
   /// Server-enabled create/install types from install-guides. Null means
   /// "not loaded yet / fail open to metadata catalog".
-  Set<String>? _enabledClientTypes;
+  final _enabledClientTypes = Rxn<Set<String>>();
+  final _supportedInstalls = <String, bool>{}.obs;
 
   GrixConnectorService get _service => widget.service;
 
@@ -46,22 +47,37 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
     unawaited(_loadEnabledClientTypes());
   }
 
+  int _supportRequest = 0;
+
+  Future<void> _loadInstallSupport() async {
+    final request = ++_supportRequest;
+    final list = await _service.listInstallable();
+    if (!mounted || request != _supportRequest) return;
+    _supportedInstalls.assignAll({
+      for (final item in list)
+        item.agentType: item.canInstall(
+          optIn: systemAgentClientTypeMeta(item.agentType)?.requiresOptIn == true,
+        ),
+    });
+  }
+
   Future<void> _loadEnabledClientTypes() async {
     try {
       final catalog = await Get.find<AgentService>().getAgentApiInstallGuides();
       if (!mounted || catalog == null) return;
-      setState(() {
-        _enabledClientTypes = catalog.enabledTypeSet;
-      });
+      _enabledClientTypes.value = catalog.enabledTypeSet;
     } catch (_) {
       // Keep null → fail open so local probe UI still works offline.
     }
   }
 
+  bool _supportsInstall(AgentClientTypeMeta meta) =>
+      _supportedInstalls[meta.clientType] ?? !meta.requiresOptIn;
+
   bool _isClientTypeEnabled(String clientType) {
-    final enabled = _enabledClientTypes;
+    final enabled = _enabledClientTypes.value;
     if (enabled == null) {
-      return systemAgentClientTypeMeta(clientType)?.manualOnly != true;
+      return systemAgentClientTypeMeta(clientType)?.requiresOptIn != true;
     }
     return enabled.contains(clientType.trim().toLowerCase());
   }
@@ -81,7 +97,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
       final groups = buildAgentProbeGroups(
         _service.probeResults,
         installedClients: _service.installedClients,
-        allowedClientTypes: _enabledClientTypes,
+        allowedClientTypes: _enabledClientTypes.value,
       );
 
       if (groups.isEmpty) return const SizedBox.shrink();
@@ -179,7 +195,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
       final groups = buildAgentProbeGroups(
         _service.probeResults,
         installedClients: _service.installedClients,
-        allowedClientTypes: _enabledClientTypes,
+        allowedClientTypes: _enabledClientTypes.value,
       );
       final loading = _service.probeLoading.value;
 
@@ -269,7 +285,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
     final subtitle = group.results.isEmpty && group.installedClient != null
         ? (group.installedClient!.installed
               ? 'system_command_installed_agent_zero'.tr
-              : group.meta.manualOnly
+              : !_supportsInstall(group.meta)
               ? '${group.meta.command} · ${'system_cli_not_installed'.tr}'
               : 'system_not_installed_click_install'.tr)
         : 'system_deployed_probe'.trParams({
@@ -342,7 +358,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
         ? ColorFilter.mode(theme.colorScheme.onSurface, BlendMode.srcIn)
         : null;
     final Widget image;
-    if (meta.manualOnly) {
+    if (meta.requiresOptIn) {
       image = Icon(Icons.terminal, size: logoSize);
     } else if (meta.logoAsset.endsWith('.svg')) {
       // Render SVG at a larger internal size and let FittedBox scale down.
@@ -395,6 +411,12 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
   }
 
   void _showAgentTypeDialog(AgentClientTypeMeta meta) {
+    // Opening the status view alone should not trigger a second PATH scan.
+    if (_installedClientForType(meta.clientType)?.installed != true &&
+        _isClientTypeEnabled(meta.clientType)) {
+      _supportedInstalls.clear();
+      unawaited(_loadInstallSupport());
+    }
     showAppDialog<void>(
       context: context,
       builder: (ctx) {
@@ -425,8 +447,8 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
                   .where((probe) => !_hasAgentNamed(agents, probe.agentName))
                   .toList();
               final emptyText =
-                  meta.manualOnly && installedClient?.installed != true
-                  ? '${meta.command} · ${'system_cli_not_installed'.tr}'
+                  !_supportsInstall(meta) && installedClient?.installed != true
+                  ? '${meta.command} · ${'system_manual_install_required'.tr}'
                   : installedClient == null
                   ? 'system_no_deployed_agents'.trParams({'label': meta.label})
                   : installedClient.installed
@@ -487,7 +509,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
 
               // Show install button if: type enabled AND (no client info OR not installed)
               final showInstallButton =
-                  !meta.manualOnly &&
+                  _supportsInstall(meta) &&
                   canCreateOrInstall &&
                   (installedClient == null || !installedClient.installed);
 
@@ -510,8 +532,14 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
               }
               return const SizedBox.shrink();
             }),
-            if (_isClientTypeEnabled(meta.clientType))
-              FilledButton.icon(
+            Obx(() {
+              if (!_isClientTypeEnabled(meta.clientType) ||
+                  (meta.requiresOptIn &&
+                      _installedClientForType(meta.clientType)?.installed !=
+                          true)) {
+                return const SizedBox.shrink();
+              }
+              return FilledButton.icon(
                 onPressed: _creating
                     ? null
                     : () {
@@ -528,7 +556,8 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
                       },
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: Text('system_add_new'.tr),
-              ),
+              );
+            }),
           ],
         );
       },

@@ -5,14 +5,14 @@ import 'package:grix/modules/system/grix_connector_service.dart';
 
 void main() {
   group('agent probe grouping', () {
-    test('manual CLI rows require explicit enablement even for probe hits', () {
+    test('opt-in CLI rows require explicit enablement even for probe hits', () {
       const hits = [AgentProbeResult(agentName: 'z', clientType: 'zcode')];
       const installed = [
         InstalledClientCommand(clientType: 'amp', installed: true),
       ];
-      expect(kManualAgentClientTypes, hasLength(20));
+      expect(kOptInAgentClientTypes, hasLength(20));
       expect(
-        kManualAgentClientTypes.where((m) => m.startsOnDemand),
+        kOptInAgentClientTypes.where((m) => m.startsOnDemand),
         hasLength(6),
       );
       expect(systemAgentClientTypeMeta('zcode')?.startsOnDemand, isFalse);
@@ -25,11 +25,11 @@ void main() {
         hits,
         installedClients: installed,
         includeEmpty: true,
-        allowedClientTypes: kManualAgentClientTypes.map((m) => m.clientType),
+        allowedClientTypes: kOptInAgentClientTypes.map((m) => m.clientType),
       );
       expect(groups, hasLength(20));
       expect(
-        groups.every((g) => g.meta.manualOnly && g.meta.command.isNotEmpty),
+        groups.every((g) => g.meta.requiresOptIn && g.meta.command.isNotEmpty),
         isTrue,
       );
       expect(

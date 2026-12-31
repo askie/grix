@@ -252,7 +252,7 @@ func TestAgentAPIInstallGuideCatalog_FiltersByEnabledSetting(t *testing.T) {
 	if err := systemsetting.SaveAgentClientTypesSettings(systemsetting.AgentClientTypesSettings{Enabled: requested}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, lang := range []string{"zh", "en"} {
+	for lang := range connectorTasks {
 		catalog := AgentAPIInstallGuideCatalog(lang)
 		if len(catalog.List) != 20 {
 			t.Fatalf("CLI guide count %d", len(catalog.List))
@@ -261,6 +261,17 @@ func TestAgentAPIInstallGuideCatalog_FiltersByEnabledSetting(t *testing.T) {
 			p, ok := model.LookupCLIProfile(item.Type)
 			if !ok || item.Label != p.Name || !strings.Contains(item.CopyTemplate, p.Command) || !strings.Contains(item.CopyTemplate, `"client_type": "`+p.ID+`"`) {
 				t.Errorf("invalid guide: %s", item.Type)
+			}
+			if url := profileSetupURLs[item.Type]; !strings.HasPrefix(url, "https://") || !strings.Contains(item.CopyTemplate, url) {
+				t.Errorf("%s/%s lacks CLI setup link", lang, item.Type)
+			}
+			for _, want := range []string{`"agentId":"{{agent_id}}"`, `"clientType":"` + item.Type + `"`, `"wsConnected":true`, "{{agent_name}}", "{{api_endpoint}}", "{{api_key}}", "agents.json", "admin-port"} {
+				if !strings.Contains(item.CopyTemplate, want) {
+					t.Errorf("%s/%s missing %s", lang, item.Type, want)
+				}
+			}
+			if strings.Contains(item.CopyTemplate, `"alive":true`) || strings.Contains(item.CopyTemplate, "%!") || !strings.Contains(item.Intro, p.Name) {
+				t.Errorf("invalid profile instructions: %s/%s", lang, item.Type)
 			}
 		}
 	}

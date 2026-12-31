@@ -10,9 +10,9 @@ class AgentClientTypeMeta {
     required this.sortOrder,
     this.monochrome = false,
     this.selfContained = false,
-  }) : manualOnly = false;
+  }) : requiresOptIn = false;
 
-  const AgentClientTypeMeta.manual(
+  const AgentClientTypeMeta.optIn(
     this.clientType,
     this.label,
     this.command,
@@ -20,7 +20,7 @@ class AgentClientTypeMeta {
   ) : logoAsset = '',
       monochrome = false,
       selfContained = false,
-      manualOnly = true;
+      requiresOptIn = true;
 
   bool get startsOnDemand => const {
     'amp',
@@ -31,7 +31,7 @@ class AgentClientTypeMeta {
     'rovodev',
   }.contains(clientType);
 
-  final bool manualOnly;
+  final bool requiresOptIn;
   final String clientType;
   final String label;
   final String logoAsset;
@@ -252,38 +252,33 @@ const kSystemAgentClientTypes = <AgentClientTypeMeta>[
   ),
 ];
 
-// Manual CLIs require an explicit server allowlist, even when offline.
-const kManualAgentClientTypes = <AgentClientTypeMeta>[
-  AgentClientTypeMeta.manual('kilo', 'Kilo Code', 'kilo', 26),
-  AgentClientTypeMeta.manual('mimo', 'Xiaomi MiMo Code', 'mimo', 27),
-  AgentClientTypeMeta.manual('autohand', 'Autohand Code', 'autohand', 28),
-  AgentClientTypeMeta.manual('vibe', 'Mistral Vibe', 'vibe-acp', 29),
-  AgentClientTypeMeta.manual('goose', 'Goose', 'goose', 30),
-  AgentClientTypeMeta.manual('auggie', 'Augment Auggie', 'auggie', 31),
-  AgentClientTypeMeta.manual('cline', 'Cline CLI', 'cline', 32),
-  AgentClientTypeMeta.manual('devin', 'Devin CLI', 'devin', 33),
-  AgentClientTypeMeta.manual('droid', 'Factory Droid', 'droid', 34),
-  AgentClientTypeMeta.manual('prime-agent', 'Prime Agent', 'prime-agent', 35),
-  AgentClientTypeMeta.manual('jcode', 'Jcode', 'jcode', 36),
-  AgentClientTypeMeta.manual('ante', 'Ante', 'ante', 37),
-  AgentClientTypeMeta.manual('muse', 'Meta Muse', 'muse', 38),
-  AgentClientTypeMeta.manual('zcode', 'Z.ai ZCode', 'zcode', 39),
-  AgentClientTypeMeta.manual('amp', 'Amp', 'amp', 40),
-  AgentClientTypeMeta.manual(
-    'command-code',
-    'Command Code',
-    'command-code',
-    41,
-  ),
-  AgentClientTypeMeta.manual('openclaude', 'OpenClaude', 'openclaude', 42),
-  AgentClientTypeMeta.manual('continue', 'Continue CLI', 'cn', 43),
-  AgentClientTypeMeta.manual('aider', 'Aider', 'aider', 44),
-  AgentClientTypeMeta.manual('rovodev', 'Atlassian Rovo Dev', 'acli', 45),
+// Opt-in CLIs require an explicit server allowlist, even when offline.
+const kOptInAgentClientTypes = <AgentClientTypeMeta>[
+  AgentClientTypeMeta.optIn('kilo', 'Kilo Code', 'kilo', 26),
+  AgentClientTypeMeta.optIn('mimo', 'Xiaomi MiMo Code', 'mimo', 27),
+  AgentClientTypeMeta.optIn('autohand', 'Autohand Code', 'autohand', 28),
+  AgentClientTypeMeta.optIn('vibe', 'Mistral Vibe', 'vibe-acp', 29),
+  AgentClientTypeMeta.optIn('goose', 'Goose', 'goose', 30),
+  AgentClientTypeMeta.optIn('auggie', 'Augment Auggie', 'auggie', 31),
+  AgentClientTypeMeta.optIn('cline', 'Cline CLI', 'cline', 32),
+  AgentClientTypeMeta.optIn('devin', 'Devin CLI', 'devin', 33),
+  AgentClientTypeMeta.optIn('droid', 'Factory Droid', 'droid', 34),
+  AgentClientTypeMeta.optIn('prime-agent', 'Prime Agent', 'prime-agent', 35),
+  AgentClientTypeMeta.optIn('jcode', 'Jcode', 'jcode', 36),
+  AgentClientTypeMeta.optIn('ante', 'Ante', 'ante', 37),
+  AgentClientTypeMeta.optIn('muse', 'Meta Muse', 'muse', 38),
+  AgentClientTypeMeta.optIn('zcode', 'Z.ai ZCode', 'zcode', 39),
+  AgentClientTypeMeta.optIn('amp', 'Amp', 'amp', 40),
+  AgentClientTypeMeta.optIn('command-code', 'Command Code', 'command-code', 41),
+  AgentClientTypeMeta.optIn('openclaude', 'OpenClaude', 'openclaude', 42),
+  AgentClientTypeMeta.optIn('continue', 'Continue CLI', 'cn', 43),
+  AgentClientTypeMeta.optIn('aider', 'Aider', 'aider', 44),
+  AgentClientTypeMeta.optIn('rovodev', 'Atlassian Rovo Dev', 'acli', 45),
 ];
 
 final Map<String, AgentClientTypeMeta> kSystemAgentClientTypeMetaByType = {
   for (final meta in kSystemAgentClientTypes) meta.clientType: meta,
-  for (final meta in kManualAgentClientTypes) meta.clientType: meta,
+  for (final meta in kOptInAgentClientTypes) meta.clientType: meta,
 };
 
 AgentClientTypeMeta? systemAgentClientTypeMeta(String rawClientType) {

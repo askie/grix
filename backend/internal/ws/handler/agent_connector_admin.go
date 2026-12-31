@@ -10,8 +10,10 @@ import (
 	"time"
 
 	apiservice "github.com/askie/grix/backend/internal/api/service"
+	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/pkg/logger"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/systemsetting"
 	wsagentapi "github.com/askie/grix/backend/internal/ws/agentapi"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 )
@@ -143,6 +145,20 @@ func runConnectorAdminPassthrough(
 	op string,
 	args map[string]any,
 ) protocol.AgentConnectorAdminRespPayload {
+	// Recheck opt-in on the write path even when the app cached an older catalog.
+	if op == connectorAdminOpInstall {
+		target := strings.TrimSpace(connectorAdminArgString(args, "agent_type"))
+		if target == "" {
+			return protocol.AgentConnectorAdminRespPayload{Error: "agent_type is required", ErrorCode: "invalid_payload"}
+		}
+		if p, optIn := model.LookupCLIProfile(target); optIn {
+			enabled, err := systemsetting.IsAgentClientTypeEnabled(p.ID)
+			if err != nil || !enabled {
+				return protocol.AgentConnectorAdminRespPayload{Error: "agent type is not enabled", ErrorCode: "forbidden"}
+			}
+			args = map[string]any{"agent_type": p.ID}
+		}
+	}
 	result, err := connectorAdminDispatch(mgr, agentID, userID, op, args)
 	if err != nil {
 		return connectorAdminErrorResp(err)

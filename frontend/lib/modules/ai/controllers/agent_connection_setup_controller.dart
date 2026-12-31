@@ -7,6 +7,7 @@ import '../../../app/routes/app_routes.dart';
 import '../../../data/providers/agent_service.dart';
 import '../../../shared/utils/toast_util.dart';
 import '../../chat/services/chat_route_navigator.dart';
+import '../../system/agent_client_type_meta.dart';
 import '../models/agent_install_task.dart';
 
 typedef AgentSetupClipboardWriter = Future<void> Function(String text);
@@ -257,6 +258,12 @@ class AgentConnectionSetupController extends GetxController {
 
   void _syncSelectedInstallGuide() {
     if (installGuides.isEmpty) {
+      selectedInstallGuideType.value = '';
+      return;
+    }
+    // Never preselect another brand for a profile the deployment disabled.
+    if (systemAgentClientTypeMeta(_preferredInstallGuideType)?.requiresOptIn == true &&
+        !_hasInstallGuide(_preferredInstallGuideType)) {
       selectedInstallGuideType.value = '';
       return;
     }
