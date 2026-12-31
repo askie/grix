@@ -306,19 +306,23 @@ func TestMaybeHandleAgentAccessGateSharedRecipientExempt(t *testing.T) {
 	if err := store.DB.Create(&model.User{ID: sharedUser, Status: model.UserStatusActive, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}).Error; err != nil {
 		t.Fatalf("create user error: %v", err)
 	}
+	agent := model.Agent{
+		ID:              agentID,
+		OwnerID:         ownerID,
+		ProviderType:    model.AgentProviderAPI,
+		AgentClientType: model.AgentClientTypeClaude,
+		Status:          model.AgentStatusActive,
+	}
+	if err := store.DB.Create(&agent).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := store.DB.Create(&model.AgentShare{AgentID: agentID, OwnerID: ownerID, SharedTo: sharedUser, Status: model.AgentShareStatusActive, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}).Error; err != nil {
 		t.Fatalf("create share error: %v", err)
 	}
 
 	var sent []wsagentapi.SendMessageReq
 	handled, err := maybeHandleAgentAccessGate(context.Background(), agentAccessGateRequest{
-		Agent: model.Agent{
-			ID:              agentID,
-			OwnerID:         ownerID,
-			ProviderType:    model.AgentProviderAPI,
-			AgentClientType: model.AgentClientTypeClaude,
-			Status:          model.AgentStatusActive,
-		},
+		Agent:        agent,
 		OwnerID:      ownerID,
 		SessionID:    "chat-shared-exempt",
 		SessionType:  2, // 群聊——共享场景最常见的被拦位置

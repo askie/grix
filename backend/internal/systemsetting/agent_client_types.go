@@ -155,7 +155,8 @@ func NormalizeAgentClientTypesSettings(settings AgentClientTypesSettings) AgentC
 
 // IsAgentClientTypeEnabled reports whether clientType may be newly created /
 // selected in this deployment. Empty clientType is treated as enabled (legacy).
-// Missing/empty setting → all stable types enabled.
+// Missing/empty setting → all stable types enabled. CLI profiles also require
+// opt-in at each WS authentication, including reconnects of existing agents.
 func IsAgentClientTypeEnabled(clientType string) (bool, error) {
 	normalized := model.NormalizeAgentClientType(clientType)
 	if normalized == "" {

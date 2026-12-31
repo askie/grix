@@ -754,6 +754,7 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
 
     try {
       final agentService = Get.find<AgentService>();
+      final connector = _service;
       final agent = await agentService.createAgent({
         'agent_name': name,
         'provider_type': 3,
@@ -765,16 +766,44 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
         return;
       }
 
-      final added = await _service.bindCreatedAgent({
-        'name': name,
-        'ws_url': agent.apiEndpoint,
-        'agent_id': agent.id,
-        'api_key': agent.apiKey,
-        'client_type': clientType,
-      }, rollback: agentService.deleteAgent);
+      bool sameOwner() =>
+          Get.isRegistered<AgentService>() &&
+          identical(agentService, Get.find<AgentService>()) &&
+          agentService.isOwnedByMe(agent);
+      bool current() => mounted && sameOwner();
+      // Disposing the toolbar must not strand a just-created server row.
+      if (!sameOwner()) return;
+      final added = await connector.bindCreatedAgent(
+        {
+          'name': name,
+          'ws_url': agent.apiEndpoint,
+          'agent_id': agent.id,
+          'api_key': agent.apiKey,
+          'client_type': clientType,
+        },
+        rollback: (id) async => sameOwner() && await agentService.deleteAgent(id),
+        offerRetry: (id) async {
+          if (!current() ||
+              !await offerBindingRetry(context, name, id) ||
+              !current()) {
+            return false;
+          }
+          final latest = await agentService.getAgent(id);
+          return current() &&
+              latest != null &&
+              latest.id == id &&
+              latest.agentName == name &&
+              latest.agentClientType == clientType &&
+              latest.apiKeyHint == agent.apiKeyHint &&
+              latest.apiEndpoint == agent.apiEndpoint &&
+              latest.status == 1;
+        },
+      );
+      if (!current()) return;
 
       if (!added) {
         CustomToast.show(_connectorError());
+        await agentService.loadAgents();
         return;
       }
 
@@ -783,10 +812,10 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
         isError: false,
       );
       await Future.delayed(const Duration(seconds: 3));
-      await _service.checkHealth();
-      await _service.probeAll(fresh: true);
+      await connector.checkHealth();
+      await connector.probeAll(fresh: true);
 
-      if (mounted) {
+      if (current()) {
         await configureAndOpenNewAgent(
           agentId: agent.id,
           agentName: name,

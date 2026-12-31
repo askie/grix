@@ -43,7 +43,7 @@ class AgentClientTypesSettingsController extends GetxController {
 
   void selectAll(bool enabled) {
     for (final item in items) {
-      item.enabled = enabled;
+      if (item.optIn == false) item.enabled = enabled;
     }
     items.refresh();
     allEnabledHint.value = false;

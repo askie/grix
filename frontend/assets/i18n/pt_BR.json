@@ -1959,6 +1959,7 @@
   "system_write_config_failed": "Falha ao gravar configuração LLM",
   "system_agent_created_starting": "Agente \"@name\" criado, iniciando...",
   "system_remote_create_failed": "Falha ao criar agente remotamente",
+  "system_binding_cleanup_failed": "Falha ao vincular e remover @name. Verifique a lista de agentes e remova o registro não vinculado antes de tentar novamente.",
   "system_binding_pending": "A conexão de @name não foi confirmada. Verifique a lista de agentes antes de criar outro.",
   "system_cli_upgrade": "Atualizar CLI",
   "system_local_add_failed": "Falha ao adicionar ao conector local",

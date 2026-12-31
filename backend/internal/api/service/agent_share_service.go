@@ -148,6 +148,17 @@ func hasActiveAgentShare(agentID, sharedTo int64) (bool, error) {
 	if share.ExpiresAt != nil && share.ExpiresAt.Before(time.Now()) {
 		return false, nil
 	}
+	// Old grants can predate the owner-only policy. Keep them revocable but inert.
+	var agent model.Agent
+	if err := store.DB.Select("agent_client_type").First(&agent, agentID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); privateOnly {
+		return false, nil
+	}
 	return sharedToUserActive(sharedTo)
 }
 
@@ -188,8 +199,12 @@ func AgentShareCreate(ownerID, agentID, sharedTo int64) *errcode.ErrCode {
 	if sharedTo <= 0 || sharedTo == ownerID {
 		return &errcode.ErrBadRequest
 	}
-	if _, e := loadOwnedActiveAgent(ownerID, agentID); e != nil {
+	agent, e := loadOwnedActiveAgent(ownerID, agentID)
+	if e != nil {
 		return e
+	}
+	if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); privateOnly {
+		return &errcode.ErrAgentForbidden
 	}
 	// 被共享者必须是有效账户：防止把 agent 共享给不存在/已封禁/已注销的 user_id，
 	// 否则 connector 会为孤儿 user_id 维护一条永远没人用的 shared 实例，白白占资源。
@@ -307,6 +322,9 @@ func AgentSharedWithMe(userID int64) ([]AgentResp, error) {
 	onlineByID := loadAgentOnlineMap(context.Background(), userID)
 	list := make([]AgentResp, 0, len(agents))
 	for i := range agents {
+		if _, privateOnly := model.LookupCLIProfile(agents[i].AgentClientType); privateOnly {
+			continue
+		}
 		resp := agentToRespWithSecretAndOnline(&agents[i], userID, "", onlineByID[agents[i].ID])
 		// 共享视角：不向被共享者暴露主人的 user_id，
 		// 前端按本接口来源即可识别为「分享给我的」，不需要 owner_id 字段。

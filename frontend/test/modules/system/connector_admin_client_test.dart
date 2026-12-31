@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:grix/data/models/connector_admin_model.dart';
 import 'package:grix/data/providers/agent_service.dart';
 import 'package:grix/data/providers/im_service.dart';
 import 'package:grix/modules/system/connector_admin_client.dart';
+import 'package:grix/modules/system/agent_client_type_meta.dart';
 
 /// 记录调用并回放预设结果的 ImService；连接器管理只走 requestConnectorAdmin，
 /// 这里替掉它就能在不起 WS 的情况下钉住线上契约的解析。
@@ -11,6 +13,7 @@ class _FakeImService extends ImService {
   final calls = <Map<String, dynamic>>[];
   Object? nextResult;
   Object? nextError;
+  Object? Function(String)? respond;
 
   @override
   Future<dynamic> requestConnectorAdmin({
@@ -19,6 +22,7 @@ class _FakeImService extends ImService {
     Map<String, dynamic>? args,
   }) async {
     calls.add({'agent_id': agentId, 'op': op, 'args': args});
+    if (respond != null) return respond!(op);
     if (nextError != null) throw nextError!;
     return nextResult;
   }
@@ -163,6 +167,183 @@ void main() {
     expect(progress.error, 'npm exited 1');
   });
 
+  test(
+    'all CLI profiles are private and stable chat types retain group support',
+    () {
+      for (final meta in kOptInAgentClientTypes) {
+        final agent = AgentModel(
+          id: '1',
+          agentName: 'a',
+          agentClientType: meta.clientType,
+        );
+        expect(agent.ownerChatOnly, isTrue);
+        expect(agent.canJoinGroup, isFalse);
+      }
+      expect(
+        AgentModel(
+          id: '1',
+          agentName: 'a',
+          agentClientType: 'claude',
+        ).canJoinGroup,
+        isTrue,
+      );
+      expect(
+        AgentModel(
+          id: '1',
+          agentName: 'a',
+          mediaCapability: 'voice',
+        ).canJoinGroup,
+        isFalse,
+      );
+    },
+  );
+
+  const pending = {
+    'agent_id': '42',
+    'agent_name': 'c',
+    'client_type': 'cline',
+    'binding_pending': true,
+    'api_key': 'fixture',
+    'api_endpoint': 'ws://invalid',
+  };
+  AgentModel agent(String id, bool online) => AgentModel(
+    id: id,
+    agentName: 'c',
+    agentClientType: 'cline',
+    online: online,
+    apiEndpoint: 'ws://invalid',
+  );
+  test(
+    'lost create uses a read-only lookup by original request and verifies late connection',
+    () async {
+      im.respond = (op) {
+        if (op == 'create_agent') {
+          throw const ConnectorAdminException('lost', code: 'timeout');
+        }
+        return {
+          'agent_id': '42',
+          'binding_pending': true,
+          'client_type': 'cline',
+          'agent_name': 'c',
+        };
+      };
+      var reads = 0;
+      final created = await client.createAgent(
+        agentName: 'c',
+        clientType: 'cline',
+        pollDelay: Duration.zero,
+        lookup: (id) async => agent(id, ++reads == 2),
+      );
+      expect(created.bindingPending, isFalse);
+      expect(im.calls.map((e) => e['op']), ['create_agent', 'binding_status']);
+      expect(im.calls.last['args'], {
+        'request_id': im.calls.first['args']['request_id'],
+      });
+    },
+  );
+  test(
+    'retries only original pending binding after owner confirmation',
+    () async {
+      im.respond = (op) =>
+          op == 'create_agent' ? pending : {'name': 'c', 'started': true};
+      final created = await client.createAgent(
+        agentName: 'c',
+        clientType: 'cline',
+        pollDelay: Duration.zero,
+        lookup: (id) async => agent(id, false),
+        offerRetry: (id) async => id == '42',
+      );
+      expect(created.bindingPending, isFalse);
+      expect(im.calls.map((e) => e['op']), ['create_agent', 'add_agent']);
+      expect(im.calls.last['agent_id'], 'agent-channel');
+      expect(im.calls.last['args'], {
+        'name': 'c',
+        'agent_id': '42',
+        'api_key': 'fixture',
+        'ws_url': 'ws://invalid',
+        'client_type': 'cline',
+      });
+    },
+  );
+  test(
+    'different online ID and stale scope never trigger replay or success',
+    () async {
+      im.nextResult = pending;
+      await expectLater(
+        client.createAgent(
+          agentName: 'c',
+          clientType: 'cline',
+          isCurrent: () => false,
+        ),
+        throwsA(
+          isA<ConnectorAdminException>().having(
+            (e) => e.code,
+            'code',
+            'cancelled',
+          ),
+        ),
+      );
+      expect(im.calls, isEmpty);
+      for (final closeAfterSend in [true, false]) {
+        final created = await client.createAgent(
+          agentName: 'c',
+          clientType: 'cline',
+          isCurrent: () => !closeAfterSend || im.calls.isEmpty,
+          pollDelay: Duration.zero,
+          lookup: (id) async => agent('43', true),
+          offerRetry: (id) async => true,
+        );
+        expect(created.bindingPending, isTrue);
+      }
+      expect(im.calls.map((e) => e['op']), ['create_agent', 'create_agent']);
+    },
+  );
+
+  test(
+    'reopened host checks saved IDs only for the original owner and clears confirmed state',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final scoped = ConnectorAdminClient('a', ownerId: 'owner');
+      im.nextResult = pending;
+      await scoped.createAgent(agentName: 'c', clientType: 'cline');
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getKeys().single,
+        'connector.binding.owner.a.${im.calls.single['args']['request_id']}',
+      );
+      expect(prefs.get(prefs.getKeys().single), isA<int>());
+      expect(
+        await ConnectorAdminClient(
+          'a',
+          ownerId: 'other',
+        ).previousBindings(() => true),
+        isEmpty,
+      );
+      expect(
+        await ConnectorAdminClient(
+          'b',
+          ownerId: 'owner',
+        ).previousBindings(() => true),
+        isEmpty,
+      );
+      expect(
+        (await scoped.previousBindings(() => true)).single.bindingPending,
+        isTrue,
+      );
+      im.nextResult = {
+        'binding_pending': false,
+        'agent_id': '42',
+        'agent_name': 'c',
+      };
+      expect((await scoped.previousBindings(() => true)).single.agentId, '42');
+      expect(prefs.getKeys(), isEmpty);
+      expect(im.calls.map((c) => c['op']), [
+        'create_agent',
+        'binding_status',
+        'binding_status',
+      ]);
+    },
+  );
   test('missing creation identity is an unknown binding outcome', () async {
     im.nextResult = {'agent_name': 'lost'};
     await expectLater(
@@ -196,6 +377,7 @@ void main() {
     expect(im.calls.single['args'], {
       'agent_name': 'claude-1',
       'client_type': 'claude',
+      'request_id': isNotEmpty,
     });
   });
 

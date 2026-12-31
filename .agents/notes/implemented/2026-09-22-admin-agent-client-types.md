@@ -11,16 +11,16 @@ hardcoded Flutter metadata list) as always available.
 
 - Store an optional `system_settings` row `agent_client_types` with
   `{"enabled":["…"]}`.
-- Missing row or empty `enabled` means **all known types are enabled** (zero
-  behavior change on upgrade).
-- Admin GET/PUT `/admin/api/settings/agent-client-types` edits the list; save
+- Missing row or empty `enabled` means all stable types are enabled. CLI profiles require explicit selection.
+- Admin GET/PUT `/admin/api/settings/agent-client-types` edits the list. Saving
   requires at least one valid `client_type`.
 - User-facing create/install surfaces
   (`GET /agents/agent-api/install-guides`, REST `AgentCreate`, WS
   `create_agent` via `AgentCreateAPIForOwner`) enforce the allowlist.
-- **Existing agents of a later-disabled type stay fully usable** (read, chat,
+- Existing agents of later-disabled stable types stay usable (read, chat,
   online, edit other fields, re-submit the same client_type). Only create and
   change-to-disabled-type are rejected (`ErrAgentClientTypeDisabled` / 20020).
+- CLI profiles require opt-in at every authentication, including reconnect. The admin response marks them with `opt_in`. Bulk selection only changes explicitly stable rows.
 - Flutter metadata (`kSystemAgentClientTypes`) remains icon/label metadata, not
   the source of which types may be created.
 
@@ -44,7 +44,7 @@ hardcoded Flutter metadata list) as always available.
 
 ## Verification
 
-- Unset setting → install-guides returns the full catalog.
+- Unset setting → install-guides returns the stable catalog.
 - Setting `[hermes,claude]` → install-guides returns only those two; create of
   `codex` returns biz code 20020.
 - Pre-existing `codex` agent remains readable/updatable after disable.

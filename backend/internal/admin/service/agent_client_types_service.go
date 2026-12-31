@@ -19,6 +19,7 @@ type AgentClientTypeSettingItem struct {
 	Type    string `json:"type"`
 	Label   string `json:"label"`
 	Enabled bool   `json:"enabled"`
+	OptIn   bool   `json:"opt_in"`
 }
 
 // AgentClientTypesAdminView is the GET payload for admin settings.
@@ -52,6 +53,7 @@ func GetAgentClientTypesAdminView() (*AgentClientTypesAdminView, error) {
 			Type:    clientType,
 			Label:   systemsetting.AgentClientTypeDisplayName(clientType),
 			Enabled: enabled,
+			OptIn:   optIn,
 		})
 	}
 	return &AgentClientTypesAdminView{

@@ -76,8 +76,21 @@ func SessionCreate(userID int64, peerID int64, peerType int16) (*CreateSessionRe
 	if err := validateDirectSessionPeer(userID, peerID, peerType); err != nil {
 		return nil, err
 	}
-	directKey := buildDirectKey(userID, peerID, peerType)
 	sessionID := newSessionID()
+	if err := store.DB.Transaction(func(tx *gorm.DB) error {
+		return createDirectSessionTx(tx, sessionID, userID, peerID, peerType)
+	}); err != nil {
+		return nil, err
+	}
+
+	afterDirectSessionCommit(sessionID, userID, peerID, peerType)
+
+	return &CreateSessionResp{SessionID: sessionID, IsNew: true}, nil
+}
+
+// The caller validates the peer or creates it in the same transaction.
+func createDirectSessionTx(tx *gorm.DB, sessionID string, userID, peerID int64, peerType int16) error {
+	directKey := buildDirectKey(userID, peerID, peerType)
 	now := time.Now()
 	directKeyValue := directKey
 	session := model.Session{
@@ -86,30 +99,26 @@ func SessionCreate(userID int64, peerID int64, peerType int16) (*CreateSessionRe
 		OwnerID:     userID,
 		SessionType: 1,
 	}
-	if err := store.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&session).Error; err != nil {
-			return err
-		}
-
-		members := []model.SessionMember{
-			{SessionID: sessionID, MemberID: userID, MemberType: 1, Role: 3, LastActiveAt: now, JoinedAt: now},
-			{SessionID: sessionID, MemberID: peerID, MemberType: peerType, Role: 1, LastActiveAt: now, JoinedAt: now},
-		}
-		if err := tx.Create(&members).Error; err != nil {
-			return err
-		}
-		return appendMembershipEventsTx(tx, sessionID, "add", userID, nil, now)
-	}); err != nil {
-		return nil, err
+	if err := tx.Create(&session).Error; err != nil {
+		return err
 	}
 
+	members := []model.SessionMember{
+		{SessionID: sessionID, MemberID: userID, MemberType: 1, Role: 3, LastActiveAt: now, JoinedAt: now},
+		{SessionID: sessionID, MemberID: peerID, MemberType: peerType, Role: 1, LastActiveAt: now, JoinedAt: now},
+	}
+	if err := tx.Create(&members).Error; err != nil {
+		return err
+	}
+	return appendMembershipEventsTx(tx, sessionID, "add", userID, nil, now)
+}
+
+func afterDirectSessionCommit(sessionID string, userID, peerID int64, peerType int16) {
 	ensureAutoDelegateForPrivateSession(sessionID, userID, peerID, peerType)
 	notifySyncV2Dirty(userID)
 	if peerType == 1 {
 		notifySyncV2Dirty(peerID)
 	}
-
-	return &CreateSessionResp{SessionID: sessionID, IsNew: true}, nil
 }
 
 func SessionCreateForAgentBinding(ownerID int64, agentID int64, directKeySuffix string, title string) (*CreateSessionResp, error) {

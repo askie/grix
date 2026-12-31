@@ -123,14 +123,36 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     return waiter.future;
   }
 
-  ConnectorAdminClient get _client => ConnectorAdminClient(_channel.id);
+  ConnectorAdminClient get _client =>
+      ConnectorAdminClient(_channel.id, ownerId: _channel.ownerID);
+
+  List<ConnectorCreatedAgent> _previous = const [];
+  int _bindingCheck = 0;
+
+  Future<void> _recheckBindings(int gen) async {
+    final check = ++_bindingCheck;
+    final service = Get.find<AgentService>();
+    bool current() =>
+        mounted &&
+        gen == _generation &&
+        check == _bindingCheck &&
+        Get.isRegistered<AgentService>() &&
+        identical(service, Get.find<AgentService>()) &&
+        service.isOwnedByMe(_channel);
+    final rows = await _client.previousBindings(current);
+    if (!current()) return;
+    setState(() => _previous = rows.where((a) => a.bindingPending).toList());
+    if (rows.isNotEmpty) await service.loadAgents();
+  }
 
   Future<void> _loadInstallable() async {
     final gen = ++_generation;
     setState(() {
       _loading = true;
       _loadError = '';
+      _previous = const [];
     });
+    unawaited(_recheckBindings(gen));
     try {
       final results = await Future.wait<Object?>([
         _client.listInstallable(),
@@ -234,23 +256,42 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     }
 
     setState(() => _busyMessage = 'remote_install_creating'.tr);
+    final service = Get.find<AgentService>();
+    final channel = _channel;
+    bool sameOwner() =>
+        Get.isRegistered<AgentService>() &&
+        identical(service, Get.find<AgentService>()) &&
+        service.isOwnedByMe(channel);
+    bool current() => mounted && gen == _generation && sameOwner();
     final ConnectorCreatedAgent created;
     try {
       created = await _client.createAgent(
         agentName: name,
         clientType: item.agentType,
+        lookup: service.getAgent,
+        isCurrent: current,
+        offerRetry: (id) => offerBindingRetry(context, name, id),
       );
     } catch (e) {
-      if (!mounted || gen != _generation) return;
       if (e is ConnectorAdminException &&
-          (e.code == ConnectorAdminErrorCode.timeout ||
-              e.code == ConnectorAdminErrorCode.disconnected ||
-              e.code == ConnectorAdminErrorCode.bindingUnknown)) {
+          const {
+            ConnectorAdminErrorCode.timeout,
+            ConnectorAdminErrorCode.disconnected,
+            ConnectorAdminErrorCode.bindingUnknown,
+            ConnectorAdminErrorCode.rollbackFailed,
+          }.contains(e.code)) {
+        if (sameOwner()) await service.loadAgents();
+        if (!mounted || !current()) return;
         Navigator.of(context).pop();
-        CustomToast.show('system_binding_pending'.trParams({'name': name}));
-        await Get.find<AgentService>().loadAgents();
+        CustomToast.show(
+          (e.code == ConnectorAdminErrorCode.rollbackFailed
+                  ? 'system_binding_cleanup_failed'
+                  : 'system_binding_pending')
+              .trParams({'name': name}),
+        );
         return;
       }
+      if (!mounted || !current()) return;
       setState(() {
         _busyType = '';
         _busyMessage = '';
@@ -260,20 +301,19 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
       return;
     }
 
-    if (!mounted || gen != _generation) return;
-    // 收尾在弹窗关掉之后继续跑：configureAndOpenNewAgent 不依赖本 widget 的
-    // context，也不能被 mounted 判断挡掉，否则中转配置和跳会话会被静默跳过。
+    // Always refresh the owner's list even if the sheet closed during creation.
+    // Do not navigate a dismissed sheet or act on behalf of a new account.
+    if (sameOwner()) await service.loadAgents();
+    if (!mounted || !current()) return;
     Navigator.of(context).pop();
     if (created.bindingPending) {
       CustomToast.show('system_binding_pending'.trParams({'name': name}));
-      await Get.find<AgentService>().loadAgents();
       return;
     }
     CustomToast.show(
       'system_agent_created_starting'.trParams({'name': name}),
       isError: false,
     );
-    await Get.find<AgentService>().loadAgents();
     await configureAndOpenNewAgent(
       agentId: created.agentId,
       agentName: created.agentName.isEmpty ? name : created.agentName,
@@ -488,6 +528,23 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
             ),
             if (_channels.isNotEmpty) _buildChannelPicker(theme),
             const SizedBox(height: 8),
+            if (_previous.isNotEmpty)
+              ListTile(
+                title: Text(
+                  'system_binding_pending'.trParams({
+                    'name': _previous.map((a) => a.agentName).join(', '),
+                  }),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: 'common_retry'.tr,
+                  icon: const Icon(Icons.refresh),
+                  onPressed: _busyType.isNotEmpty
+                      ? null
+                      : () => _recheckBindings(_generation),
+                ),
+              ),
             Flexible(child: _buildBody(theme)),
           ],
         ),

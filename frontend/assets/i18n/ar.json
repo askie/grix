@@ -1959,6 +1959,7 @@
   "system_write_config_failed": "فشل كتابة تكوين LLM",
   "system_agent_created_starting": "تم إنشاء الوكيل «@name»، جارٍ التشغيل...",
   "system_remote_create_failed": "فشل إنشاء الوكيل عن بُعد",
+  "system_binding_cleanup_failed": "تعذّر ربط @name ولم يكتمل التنظيف. راجع قائمة الوكلاء واحذف السجل غير المرتبط قبل إعادة المحاولة.",
   "system_binding_pending": "لم يتم تأكيد اتصال @name. تحقق من قائمة الوكلاء قبل إنشاء وكيل آخر.",
   "system_cli_upgrade": "ترقية CLI",
   "system_local_add_failed": "فشل الإضافة إلى الموصل المحلي",

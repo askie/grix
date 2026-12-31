@@ -113,7 +113,9 @@ func AgentCreate(userID int64, req AgentCreateReq) (*AgentResp, *errcode.ErrCode
 	}
 
 	var count int64
-	store.DB.Model(&model.Agent{}).Where("owner_id = ? AND status != 3", userID).Count(&count)
+	if err := store.DB.Model(&model.Agent{}).Where("owner_id = ? AND status != 3", userID).Count(&count).Error; err != nil {
+		return nil, internalAgentErr("查询 Agent 数量失败", err)
+	}
 	if count >= maxAgentsPerUser {
 		return nil, &errcode.ErrAgentLimitExceed
 	}
@@ -125,6 +127,8 @@ func AgentCreate(userID int64, req AgentCreateReq) (*AgentResp, *errcode.ErrCode
 	var existing model.Agent
 	if err := store.DB.Where("owner_id = ? AND agent_name = ? AND status != 3", userID, req.AgentName).First(&existing).Error; err == nil {
 		return nil, &errcode.ErrAgentNameExists
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, internalAgentErr("查询 Agent 失败", err)
 	}
 
 	now := time.Now()
@@ -176,17 +180,24 @@ func AgentCreate(userID int64, req AgentCreateReq) (*AgentResp, *errcode.ErrCode
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
-	if err := store.DB.Create(&agent).Error; err != nil {
+	sessionID := newSessionID()
+	if err := store.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&agent).Error; err != nil {
+			return err
+		}
+		if err := createDirectSessionTx(tx, sessionID, userID, agent.ID, 2); err != nil {
+			return err
+		}
+		if agent.IsMain {
+			return insertAgentScopesTx(tx, agent.ID, agentscope.AllowedScopes())
+		}
+		return nil
+	}); err != nil {
 		return nil, internalAgentErr("创建 Agent 失败", err)
 	}
-
-	if _, err := SessionCreate(userID, agent.ID, 2); err != nil {
-		return nil, internalAgentErr("创建 Agent 会话失败", err)
-	}
-	if req.ProviderType == model.AgentProviderAPI && req.IsMain {
-		if _, ec := AgentScopeReplace(userID, agent.ID, agentscope.AllowedScopes()); ec != nil {
-			return nil, ec
-		}
+	afterDirectSessionCommit(sessionID, userID, agent.ID, 2)
+	if agent.IsMain {
+		auditScopeReplace(userID, agent.ID, []string{}, agentscope.AllowedScopes())
 	}
 
 	resp := agentToRespWithSecret(&agent, userID, apiKeyPlain)
@@ -525,6 +536,29 @@ func AgentDelete(userID, agentID int64) *errcode.ErrCode {
 		return &errcode.ErrAgentNotFound
 	}
 
+	// Commit the agent, grants and default DM together. A failed compensation
+	// must leave the original agent usable for an owner-initiated retry.
+	if err := store.DB.Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		result := tx.Model(&agent).Where("owner_id = ? AND status != ?", userID, model.AgentStatusDeleted).
+			Updates(map[string]any{"status": model.AgentStatusDeleted, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Model(&model.AgentShare{}).
+			Where("agent_id = ? AND status = ?", agentID, model.AgentShareStatusActive).
+			Updates(map[string]any{"status": model.AgentShareStatusRevoked, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Session{}).Where("direct_key = ? AND is_deleted = false", buildDirectKey(userID, agentID, 2)).
+			Update("is_deleted", true).Error
+	}); err != nil {
+		return internalAgentErr("删除 Agent 失败", err)
+	}
+
 	ctx := context.Background()
 	pattern := "im:delegate:*"
 	iter := store.RDB.Scan(ctx, 0, pattern, 100).Iterator()
@@ -536,31 +570,8 @@ func AgentDelete(userID, agentID int64) *errcode.ErrCode {
 		}
 	}
 
-	store.DB.Model(&agent).Updates(map[string]any{
-		"status":     3,
-		"updated_at": time.Now(),
-	})
-
-	// 同步把该 agent 的有效共享全部撤销，避免孤儿 agent_shares 记录长期残留，
-	// 并通过 notifyAgentShareChanged 让被共享者的连接被踢（虽然下面 publishAgentKickAllNodes
-	// 也会全员踢，这里多一道保险，且让 agent_shares 状态与 agent 状态一致）。
-	if err := store.DB.Model(&model.AgentShare{}).
-		Where("agent_id = ? AND status = ?", agentID, model.AgentShareStatusActive).
-		Updates(map[string]any{
-			"status":     model.AgentShareStatusRevoked,
-			"updated_at": time.Now(),
-		}).Error; err != nil {
-		logger.L.Warnf("revoke agent_shares on agent delete failed agent=%d err=%v", agentID, err)
-	} else {
-		notifyAgentShareChanged(agentID)
-	}
-
-	sessionID := findAgentSessionID(userID, agentID)
-	if sessionID != "" {
-		store.DB.Model(&model.Session{}).Where("session_id = ?", sessionID).
-			Update("is_deleted", true)
-	}
-
+	notifyAgentShareChanged(agentID)
+	notifySyncV2Dirty(userID)
 	// 在线连接主动踢线：kicked 包带 reason="agent_deleted"，connector 识别后自清理。
 	// 必须放在 status=3 落库之后，否则被踢连接立刻重连仍能通过认证。
 	// 按 owner 路由向所有节点广播（原 publishKickAgent 只发主路由节点，共享连接散在

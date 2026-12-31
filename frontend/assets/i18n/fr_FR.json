@@ -1958,6 +1958,7 @@
   "system_write_config_failed": "Échec de l'écriture de la configuration LLM",
   "system_agent_created_starting": "Agent « @name » créé, démarrage en cours...",
   "system_remote_create_failed": "Échec de la création distante de l'agent",
+  "system_binding_cleanup_failed": "Échec de la liaison et du nettoyage de @name. Vérifiez la liste des agents et supprimez l’entrée non liée avant de réessayer.",
   "system_binding_pending": "Connexion de @name non confirmée. Vérifiez la liste des agents avant d’en créer un autre.",
   "system_cli_upgrade": "Mettre à jour la CLI",
   "system_local_add_failed": "Échec de l'ajout au connecteur local",

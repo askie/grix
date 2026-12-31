@@ -1824,12 +1824,16 @@ class GrixConnectorService extends GetxService {
   Future<bool> bindCreatedAgent(
     Map<String, dynamic> config, {
     required Future<bool> Function(String id) rollback,
+    Future<bool> Function(String id)? offerRetry,
+    Duration pollDelay = const Duration(seconds: 1),
   }) async {
     final id = config['agent_id'] as String;
     final name = config['name'] as String;
     final pending = 'system_binding_pending'.trParams({'name': name});
     Future<bool> reject(String error) async {
-      lastError.value = await rollback(id) ? error : pending;
+      lastError.value = await rollback(id)
+          ? error
+          : 'system_binding_cleanup_failed'.trParams({'name': name});
       return false;
     }
 
@@ -1843,7 +1847,7 @@ class GrixConnectorService extends GetxService {
     } catch (_) {
       return reject('system_local_add_failed'.tr);
     }
-    for (var attempt = 0; attempt < 2; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
         final resp = await _dio.post(
           '$base/api/agents',
@@ -1865,24 +1869,39 @@ class GrixConnectorService extends GetxService {
           );
         }
       }
-    }
-    // A lost response on an older connector can look like a duplicate.
-    try {
-      final rows = (await _dio.get('$base/api/agents')).data;
-      if (rows is List &&
-          rows.any(
-            (a) =>
-                a is Map &&
-                a['agentId']?.toString() == id &&
-                a['clientType'] == config['client_type'] &&
-                a['name'] == name &&
-                a['wsConnected'] == true,
-          )) {
-        lastError.value = '';
-        return true;
+
+      if (attempt == 0) continue;
+      // A lost response on an older connector can look like a duplicate.
+      for (var i = 0; i < 3; i++) {
+        if (i > 0) await Future<void>.delayed(pollDelay);
+        try {
+          final rows = (await _dio.get('$base/api/agents')).data;
+          if (rows is List &&
+              rows.any(
+                (a) =>
+                    a is Map &&
+                    a['agentId']?.toString() == id &&
+                    a['clientType'] == config['client_type'] &&
+                    a['name'] == name &&
+                    a['wsConnected'] == true,
+              )) {
+            lastError.value = '';
+            return true;
+          }
+        } catch (_) {
+          // No proof of either outcome. Never delete a potentially live agent.
+        }
       }
-    } catch (_) {
-      // No proof of either outcome. Never delete a potentially live agent.
+      if (attempt != 1 || offerRetry == null || !await offerRetry(id)) break;
+      // Never move a credential replay to a newly discovered listener.
+      try {
+        if (_adminBase != base ||
+            await _credentialBase(checkListener: true) != base) {
+          break;
+        }
+      } catch (_) {
+        break;
+      }
     }
     lastError.value = pending;
     return false;

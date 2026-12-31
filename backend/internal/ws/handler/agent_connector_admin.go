@@ -16,6 +16,7 @@ import (
 	"github.com/askie/grix/backend/internal/systemsetting"
 	wsagentapi "github.com/askie/grix/backend/internal/ws/agentapi"
 	"github.com/askie/grix/backend/internal/ws/protocol"
+	"github.com/google/uuid"
 )
 
 // 连接器管理指令：手机端没有本机 127 admin API，改用一台在线 agent 当通道，
@@ -27,7 +28,8 @@ const (
 	connectorAdminOpAddAgent        = "add_agent"
 	connectorAdminOpProbe           = "probe"
 	// create_agent 由后端组合完成：先建 Agent 行拿 api_key，再下发 add_agent。
-	connectorAdminOpCreateAgent = "create_agent"
+	connectorAdminOpCreateAgent   = "create_agent"
+	connectorAdminOpBindingStatus = "binding_status"
 )
 
 // 写操作限频：同一主人每分钟最多这么多次装/建。读操作（列表/进度/探测）不限。
@@ -52,6 +54,7 @@ var connectorAdminReadOps = map[string]bool{
 	connectorAdminOpListInstallable: true,
 	connectorAdminOpInstallProgress: true,
 	connectorAdminOpProbe:           true,
+	connectorAdminOpBindingStatus:   true,
 }
 
 var connectorAdminWriteOps = map[string]bool{
@@ -105,6 +108,10 @@ func HandleAgentConnectorAdmin(_ HubInterface, conn ConnInterface, pkt *protocol
 		return
 	}
 
+	if op == connectorAdminOpBindingStatus {
+		respondConnectorAdmin(conn, pkt.Seq, lookupConnectorBinding(userID, payload.AgentID, payload.Args))
+		return
+	}
 	if connectorAdminWriteOps[op] {
 		if !allowConnectorAdminWrite(userID) {
 			respondConnectorAdmin(conn, pkt.Seq, protocol.AgentConnectorAdminRespPayload{
@@ -184,6 +191,36 @@ func runConnectorAdminPassthrough(
 	return protocol.AgentConnectorAdminRespPayload{Result: result.Result}
 }
 
+// A lost WS response must be recoverable without guessing by agent name.
+// Only the owner/channel-scoped ID is retained, never the API key.
+func bindingRequestKey(userID, channelAgentID int64, args map[string]any) string {
+	id, err := uuid.Parse(connectorAdminArgString(args, "request_id"))
+	if err != nil || id == uuid.Nil {
+		return ""
+	}
+	return fmt.Sprintf("im:connector_admin:binding:%d:%d:%s", userID, channelAgentID, id.String())
+}
+
+func lookupConnectorBinding(userID, channelAgentID int64, args map[string]any) protocol.AgentConnectorAdminRespPayload {
+	key := bindingRequestKey(userID, channelAgentID, args)
+	unknown := protocol.AgentConnectorAdminRespPayload{Error: "Binding not confirmed", ErrorCode: "binding_unknown"}
+	if key == "" || store.RDB == nil {
+		return unknown
+	}
+	id, err := store.RDB.Get(context.Background(), key).Int64()
+	if err != nil || id <= 0 {
+		return unknown
+	}
+	agent, ec := apiservice.AgentGet(userID, id)
+	if ec != nil || agent == nil {
+		return unknown
+	}
+	return protocol.AgentConnectorAdminRespPayload{Result: map[string]any{
+		"agent_id": strconv.FormatInt(id, 10), "agent_name": agent.AgentName,
+		"client_type": agent.AgentClientType, "binding_pending": !agent.Online,
+	}}
+}
+
 // runConnectorAdminCreateAgent 由后端组合「建 Agent 行 → 下发 add_agent」。
 // 明确拒绝才回滚。回执丢失时保留同一 Agent ID，避免误删已落盘的绑定。
 func runConnectorAdminCreateAgent(
@@ -200,6 +237,23 @@ func runConnectorAdminCreateAgent(
 	}
 	clientType := strings.TrimSpace(connectorAdminArgString(args, "client_type"))
 
+	// request_id also signals that the app understands binding_pending.
+	requestKey := bindingRequestKey(userID, channelAgentID, args)
+	if _, present := args["request_id"]; present {
+		if requestKey == "" {
+			return protocol.AgentConnectorAdminRespPayload{Error: "invalid request_id", ErrorCode: "invalid_payload"}
+		}
+		if store.RDB == nil {
+			return protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"}
+		}
+		reserved, err := store.RDB.SetNX(context.Background(), requestKey, "0", 24*time.Hour).Result()
+		if err != nil {
+			return protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"}
+		}
+		if !reserved {
+			return lookupConnectorBinding(userID, channelAgentID, args)
+		}
+	}
 	created, ec := apiservice.AgentCreateAPIForOwner(userID, agentName, "", "", "", clientType, false)
 	if ec != nil {
 		return protocol.AgentConnectorAdminRespPayload{
@@ -208,14 +262,18 @@ func runConnectorAdminCreateAgent(
 		}
 	}
 
+	if requestKey != "" {
+		if err := store.RDB.Set(context.Background(), requestKey, created.ID, 24*time.Hour).Err(); err != nil {
+			return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"})
+		}
+	}
 	wsURL := strings.TrimSpace(created.APIEndpoint)
 	if wsURL == "" {
 		// 服务端没配 agent-api 域名时连接器无从下手，不留孤儿行。
-		rollbackConnectorAdminAgent(userID, created.ID, "missing api endpoint")
-		return protocol.AgentConnectorAdminRespPayload{
+		return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{
 			Error:     "agent api endpoint is not configured",
 			ErrorCode: "unavailable",
-		}
+		})
 	}
 
 	addArgs := map[string]any{
@@ -233,21 +291,23 @@ func runConnectorAdminCreateAgent(
 		result, err = connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
 		pending = err != nil || result == nil || result.ErrorCode != "" || result.Error != ""
 	} else if err != nil {
-		rollbackConnectorAdminAgent(userID, created.ID, err.Error())
-		return connectorAdminErrorResp(err)
+		return rollbackConnectorAdminAgent(userID, created.ID, connectorAdminErrorResp(err))
 	} else if result == nil || result.ErrorCode == "binding_unknown" {
 		pending = true
 	} else if result.ErrorCode != "" || result.Error != "" {
-		rollbackConnectorAdminAgent(userID, created.ID, result.Error)
-		return protocol.AgentConnectorAdminRespPayload{
+		return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{
 			Error:     result.Error,
 			ErrorCode: result.ErrorCode,
-		}
+		})
 	}
 
 	logger.L.Infof("[connector-admin] audit created agent user=%d channel_agent=%d new_agent=%d client_type=%s",
 		userID, channelAgentID, created.ID, clientType)
 
+	if pending && requestKey == "" {
+		// Pre-negotiation clients treat every result object as success.
+		return protocol.AgentConnectorAdminRespPayload{Error: "Binding not confirmed. Check the agent list before retrying.", ErrorCode: "binding_unknown"}
+	}
 	// 只回客户端本来就能从 REST 创建接口拿到的字段。
 	return protocol.AgentConnectorAdminRespPayload{Result: map[string]any{
 		"binding_pending": pending,
@@ -261,12 +321,17 @@ func runConnectorAdminCreateAgent(
 	}}
 }
 
-func rollbackConnectorAdminAgent(userID, agentID int64, reason string) {
-	logger.L.Warnf("[connector-admin] rollback created agent user=%d agent=%d reason=%s", userID, agentID, reason)
+func rollbackConnectorAdminAgent(userID, agentID int64, rejection protocol.AgentConnectorAdminRespPayload) protocol.AgentConnectorAdminRespPayload {
+	logger.L.Warnf("[connector-admin] rollback created agent user=%d agent=%d code=%s", userID, agentID, rejection.ErrorCode)
 	if ec := apiservice.AgentDelete(userID, agentID); ec != nil {
-		logger.L.Errorf("[connector-admin] rollback failed user=%d agent=%d biz=%d msg=%s",
-			userID, agentID, ec.BizCode, ec.Msg)
+		logger.L.Errorf("[connector-admin] rollback failed user=%d agent=%d biz=%d", userID, agentID, ec.BizCode)
+		return protocol.AgentConnectorAdminRespPayload{
+			Error:     "Binding rejected and cleanup failed. Check the existing agent before retrying.",
+			ErrorCode: "rollback_failed",
+			Result:    map[string]any{"agent_id": strconv.FormatInt(agentID, 10)},
+		}
 	}
+	return rejection
 }
 
 func connectorAdminErrorResp(err error) protocol.AgentConnectorAdminRespPayload {

@@ -50,6 +50,7 @@ void main() {
   Future<bool> bind([Map<String, dynamic> data = config]) =>
       service.bindCreatedAgent(
         data,
+        pollDelay: Duration.zero,
         rollback: (id) async {
           deleted.add(id);
           return true;
@@ -116,10 +117,68 @@ void main() {
         ]);
         expect(await bind(), id == '42');
         expect(deleted, isEmpty);
-        expect(adapter.requests.length, 4);
+        expect(adapter.requests.length, id == '42' ? 4 : 6);
       },
     );
   }
+
+  test(
+    'waits for a delayed matching connection before offering retry',
+    () async {
+      adapter.replies.addAll([
+        (200, []),
+        (0, {}),
+        (0, {}),
+        (200, []),
+        (
+          200,
+          [
+            {
+              'agentId': '42',
+              'clientType': 'cline',
+              'name': 'local',
+              'wsConnected': true,
+            },
+          ],
+        ),
+      ]);
+      expect(await bind(), isTrue);
+      expect(deleted, isEmpty);
+      expect(adapter.requests.length, 5);
+    },
+  );
+
+  test(
+    'manual replay uses the same credentials and cannot trigger compensation',
+    () async {
+      adapter.replies.addAll([
+        (200, []),
+        (0, {}),
+        (0, {}),
+        (200, []),
+        (200, []),
+        (200, []),
+        (200, []),
+        (422, {'code': 'ADD_REJECTED'}),
+        (200, []),
+        (200, []),
+        (200, []),
+      ]);
+      expect(
+        await service.bindCreatedAgent(
+          config,
+          pollDelay: Duration.zero,
+          rollback: (id) async => fail('cannot delete after timeout'),
+          offerRetry: (id) async => id == '42',
+        ),
+        isFalse,
+      );
+      expect(
+        adapter.requests.where((r) => r.method == 'POST').map((r) => r.data),
+        [config, config, config],
+      );
+    },
+  );
 
   test(
     'reads current loopback port, blocks malformed data and stale listeners',

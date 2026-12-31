@@ -1959,6 +1959,7 @@
   "system_write_config_failed": "LLM कॉन्फ़िगरेशन लिखने में विफल",
   "system_agent_created_starting": "एजेंट «@name» बनाया गया, शुरू हो रहा है...",
   "system_remote_create_failed": "रिमोट एजेंट बनाने में विफल",
+  "system_binding_cleanup_failed": "@name को जोड़ने और हटाने में विफलता हुई। दोबारा कोशिश करने से पहले एजेंट सूची जाँचें और बिना कनेक्शन वाली प्रविष्टि हटाएँ।",
   "system_binding_pending": "@name के कनेक्शन की पुष्टि नहीं हुई है। नया एजेंट बनाने से पहले एजेंट सूची देखें।",
   "system_cli_upgrade": "CLI अपग्रेड करें",
   "system_local_add_failed": "लोकल कनेक्टर में जोड़ने में विफल",

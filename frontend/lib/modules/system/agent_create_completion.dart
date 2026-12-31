@@ -128,3 +128,30 @@ Future<String?> promptNewAgentName({
 
   return future;
 }
+
+/// Retry the original binding or recheck it if its credentials are no longer available.
+Future<bool> offerBindingRetry(
+  BuildContext context,
+  String name,
+  String id,
+) async {
+  return await showAppDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(
+            'system_binding_pending'.trParams({'name': '$name ($id)'}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('common_cancel'.tr),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text('common_retry'.tr),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}

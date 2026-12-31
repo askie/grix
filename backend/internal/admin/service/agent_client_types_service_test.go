@@ -47,6 +47,9 @@ func TestUpdateAgentClientTypesSettingsPersists(t *testing.T) {
 	}
 	enabled := map[string]bool{}
 	for _, item := range view.Items {
+		if _, want := model.LookupCLIProfile(item.Type); item.OptIn != want {
+			t.Fatalf("wrong opt-in flag for %s", item.Type)
+		}
 		enabled[item.Type] = item.Enabled
 		if item.Label == "" {
 			t.Fatalf("missing label for %s", item.Type)

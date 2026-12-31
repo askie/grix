@@ -738,6 +738,17 @@ func agentShareActive(agentID, sharedTo int64) (bool, error) {
 	if share.ExpiresAt != nil && share.ExpiresAt.Before(time.Now()) {
 		return false, nil
 	}
+	// A legacy grant cannot authorize a shared login under a different reported brand.
+	var agent model.Agent
+	if err := store.DB.Select("agent_client_type").First(&agent, agentID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); privateOnly {
+		return false, nil
+	}
 	var u model.User
 	if err := store.DB.Select("id", "status").Where("id = ?", sharedTo).First(&u).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

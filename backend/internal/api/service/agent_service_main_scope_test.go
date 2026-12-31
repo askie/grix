@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"strconv"
 	"testing"
 
@@ -9,6 +10,8 @@ import (
 	"github.com/askie/grix/backend/internal/pkg/snowflake"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func seedAgentCreateMainOwner(t *testing.T, ownerID int64) {
@@ -97,5 +100,32 @@ func TestAgentCreate_RejectsIsMainForNonAPIProvider(t *testing.T) {
 	}
 	if ec.Msg != "is_main 仅支持 provider_type=3" {
 		t.Fatalf("unexpected error message: %q", ec.Msg)
+	}
+}
+
+func TestAgentCreateScopeFailureRollsBackDefaultSession(t *testing.T) {
+	db := testutil.NewTestDB()
+	defer db.Close()
+	oldDB, oldRDB := store.DB, store.RDB
+	defer func() { store.DB, store.RDB = oldDB, oldRDB }()
+	store.DB, store.RDB = db.DB, testutil.NewMockRedis()
+	require.NoError(t, snowflake.Init(1))
+	const ownerID = 93102
+	seedAgentCreateMainOwner(t, ownerID)
+	hit := false
+	require.NoError(t, store.DB.Callback().Create().Before("gorm:create").Register("fixture:scope", func(tx *gorm.DB) {
+		if tx.Statement.Schema != nil && tx.Statement.Schema.Name == "AgentAPIScope" {
+			hit = true
+			tx.AddError(errors.New("scope failure"))
+		}
+	}))
+	resp, ec := AgentCreate(ownerID, AgentCreateReq{AgentName: "scope-failure", ProviderType: model.AgentProviderAPI, IsMain: true})
+	require.True(t, hit)
+	require.Nil(t, resp)
+	require.NotNil(t, ec)
+	for _, row := range []any{&model.Agent{}, &model.Session{}, &model.SessionMember{}, &model.AgentAPIScope{}} {
+		var n int64
+		require.NoError(t, store.DB.Model(row).Count(&n).Error)
+		require.Zero(t, n)
 	}
 }

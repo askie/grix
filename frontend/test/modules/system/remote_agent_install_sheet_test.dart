@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:grix/app/routes/app_routes.dart';
 import 'package:grix/app/translations/app_translations.dart';
 import 'package:grix/data/providers/agent_service.dart';
@@ -20,8 +23,11 @@ class _FakeAuthService extends AuthService {
 }
 
 class _FakeAgentService extends AgentService {
+  int refreshes = 0;
   @override
-  Future<void> loadAgents({String? categoryId}) async {}
+  Future<void> loadAgents({String? categoryId}) async {
+    refreshes++;
+  }
 
   @override
   Future<AgentApiInstallGuideCatalog?> getAgentApiInstallGuides() async {
@@ -77,6 +83,7 @@ class _ScriptedImService extends ImService {
 
   bool _installTriggered = false;
   final ops = <String>[];
+  final creation = Completer<Map<String, dynamic>>();
 
   /// `<op>@<agentId>`：换通道之后要能看出目录是从新通道重新拉的。
   final adminCalls = <String>[];
@@ -105,6 +112,8 @@ class _ScriptedImService extends ImService {
             },
           ],
         };
+      case 'create_agent':
+        return creation.future;
       case 'install':
         _installTriggered = true;
         return {'agentType': 'codex', 'status': 'started'};
@@ -143,6 +152,7 @@ void main() {
   }) => AgentModel(
     id: id,
     agentName: name,
+    ownerID: 'owner-1',
     providerType: 3,
     agentClientType: clientType,
     hostname: 'gcf-mac',
@@ -188,6 +198,7 @@ void main() {
   }
 
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     Get.testMode = true;
     Get.reset();
     Get.put<AuthService>(_FakeAuthService());
@@ -221,6 +232,38 @@ void main() {
       expect(row('cline').enabled, isTrue);
       expect(find.byKey(const Key('remote-install-amp')), findsNothing);
       expect(im.ops, ['list_installable']);
+    },
+  );
+
+  testWidgets(
+    'closing during create refreshes the owner list without navigating on late acknowledgement',
+    (tester) async {
+      final im = _ScriptedImService(
+        progressStatus: 'done',
+        extra: [
+          {'agentType': 'cline', 'label': 'Cline', 'installed': true},
+        ],
+      );
+      final sessions = _FakeSessionService();
+      Get.put<ImService>(im);
+      Get.put<SessionService>(sessions);
+      final service = Get.find<AgentService>() as _FakeAgentService;
+      await openSheet(tester);
+      await tester.tap(find.byKey(const Key('remote-install-cline')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Create'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(im.ops.last, 'create_agent');
+      final before = service.refreshes;
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      im.creation.complete({'agent_id': '42', 'client_type': 'cline'});
+      await tester.pumpAndSettle();
+      expect(service.refreshes, before + 1);
+      expect(sessions.opened, isEmpty);
+      expect(find.text('open'), findsOneWidget);
     },
   );
 

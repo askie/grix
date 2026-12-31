@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart' hide FormData, MultipartFile;
 import '../../modules/ai/models/agent_conn_security_model.dart';
 import '../../modules/ai/models/agent_slash_command_model.dart';
+import '../../modules/system/agent_client_type_meta.dart';
 import '../../shared/utils/app_runtime_endpoints.dart';
 import 'auth_service.dart';
 import 'im_service.dart';
@@ -87,6 +88,11 @@ class AgentModel {
   final int tailnetHttpsPort;
 
   String get avatarUrl => profile.avatarUrl;
+
+  bool get ownerChatOnly =>
+      systemAgentClientTypeMeta(agentClientType)?.requiresOptIn == true;
+
+  bool get canJoinGroup => !ownerChatOnly && mediaCapability != 'voice';
 
   /// 是否支持语音托管
   bool get supportsVoice =>

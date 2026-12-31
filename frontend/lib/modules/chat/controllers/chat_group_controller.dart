@@ -152,8 +152,7 @@ class _ChatGroupController {
       existingMemberIDs.add(memberId);
     }
     return owner.agentService.agents.where((agent) {
-      // 语音 agent 仅用于实时语音通话，不可拉入群聊
-      if (agent.mediaCapability == 'voice') return false;
+      if (!agent.canJoinGroup) return false;
       return !existingMemberIDs.contains(agent.id);
     }).toList();
   }

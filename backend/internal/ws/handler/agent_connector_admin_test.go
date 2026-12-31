@@ -528,7 +528,7 @@ func TestConnectorAdminCreateRetriesLostAckWithoutDeletingBinding(t *testing.T) 
 				}
 				return &wsagentapi.ConnectorAdminResult{}, nil
 			})
-			resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, map[string]any{"agent_name": "keep-timeout", "client_type": "claude"})
+			resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, map[string]any{"agent_name": "keep-timeout", "client_type": "claude", "request_id": "ac5728f5-5883-4fec-a7d1-a2113f154675"})
 			result, ok := resp.Result.(map[string]any)
 			if !ok || calls != 2 || result["agent_id"] != firstID || result["binding_pending"] != !recovered {
 				t.Fatalf("wrong outcome: %s", resp.ErrorCode)
@@ -537,5 +537,38 @@ func TestConnectorAdminCreateRetriesLostAckWithoutDeletingBinding(t *testing.T) 
 				t.Fatal("lost binding")
 			}
 		})
+	}
+}
+
+func TestConnectorAdminLostResponseLookup(t *testing.T) {
+	defer setupSendMsgTest(t)()
+	const ownerID = 9781
+	seedConnectorAdminOwner(t, ownerID)
+	calls := 0
+	stubConnectorAdminDispatch(t, func(string, map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+		calls++
+		return nil, wsagentapi.ErrConnectorAdminTimeout
+	})
+	args := map[string]any{"agent_name": "legacy", "client_type": "claude"}
+	if resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, args); resp.ErrorCode != "binding_unknown" || resp.Result != nil {
+		t.Fatal("legacy client must not see pending as success")
+	}
+	args["agent_name"] = "modern"
+	args["request_id"] = "ac5728f5-5883-4fec-a7d1-a2113f154675"
+	resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, args)
+	first, ok := resp.Result.(map[string]any)
+	if !ok || first["binding_pending"] != true {
+		t.Fatalf("expected pending, got %s", resp.ErrorCode)
+	}
+	for _, status := range []protocol.AgentConnectorAdminRespPayload{
+		lookupConnectorBinding(ownerID, 9782, args), runConnectorAdminCreateAgent(nil, ownerID, 9782, args),
+	} {
+		result, ok := status.Result.(map[string]any)
+		if !ok || result["agent_id"] != first["agent_id"] || result["api_key"] != nil || calls != 4 {
+			t.Fatal("lookup leaked credential or recreated agent")
+		}
+	}
+	if lookupConnectorBinding(ownerID, 9783, args).Result != nil || lookupConnectorBinding(ownerID+1, 9782, args).Result != nil {
+		t.Fatal("lookup crossed channel or owner")
 	}
 }

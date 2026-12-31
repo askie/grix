@@ -59,17 +59,7 @@ func AgentScopeReplace(ownerID, agentID int64, rawScopes []string, lang ...strin
 	store.DB.Model(&model.Agent{}).Where("id = ?", agentID).
 		Update("is_main", hasCreateScope)
 
-	ownerIDRef := ownerID
-	WriteAuditLog(WriteAuditLogReq{
-		EventType: "agent_scope_replace",
-		UserID:    &ownerIDRef,
-		Detail: map[string]any{
-			"target_agent_id": agentID,
-			"old_scopes":      beforeScopes,
-			"new_scopes":      scopes,
-		},
-	})
-
+	auditScopeReplace(ownerID, agentID, beforeScopes, scopes)
 	return &AgentScopeResp{
 		AgentID:             agentID,
 		Scopes:              scopes,
@@ -127,22 +117,39 @@ func replaceAgentScopes(agentID int64, scopes []string) error {
 			return err
 		}
 
-		if len(scopes) == 0 {
-			return nil
-		}
-
-		now := time.Now()
-		rows := make([]model.AgentAPIScope, 0, len(scopes))
-		for _, scope := range scopes {
-			rows = append(rows, model.AgentAPIScope{
-				AgentID:   agentID,
-				Scope:     scope,
-				CreatedAt: now,
-				UpdatedAt: now,
-			})
-		}
-		return tx.Create(&rows).Error
+		return insertAgentScopesTx(tx, agentID, scopes)
 	})
+}
+
+func auditScopeReplace(ownerID, agentID int64, beforeScopes, scopes []string) {
+	ownerIDRef := ownerID
+	WriteAuditLog(WriteAuditLogReq{
+		EventType: "agent_scope_replace",
+		UserID:    &ownerIDRef,
+		Detail: map[string]any{
+			"target_agent_id": agentID,
+			"old_scopes":      beforeScopes,
+			"new_scopes":      scopes,
+		},
+	})
+}
+
+func insertAgentScopesTx(tx *gorm.DB, agentID int64, scopes []string) error {
+	if len(scopes) == 0 {
+		return nil
+	}
+
+	now := time.Now()
+	rows := make([]model.AgentAPIScope, 0, len(scopes))
+	for _, scope := range scopes {
+		rows = append(rows, model.AgentAPIScope{
+			AgentID:   agentID,
+			Scope:     scope,
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+	}
+	return tx.Create(&rows).Error
 }
 
 func internalAgentScopeErr(msg string, err error) *errcode.ErrCode {

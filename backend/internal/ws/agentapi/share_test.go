@@ -456,3 +456,20 @@ func TestAuthenticateAgent_RejectsBannedSharedUser(t *testing.T) {
 		t.Fatal("banned B must not be able to authenticate, even with active agent_shares row")
 	}
 }
+
+func TestCLIProfileStaleGrantCannotAuthenticate(t *testing.T) {
+	defer setupShareAuthDB(t)()
+	m := NewManager("", time.Second, nil, nil, nil, nil)
+	defer m.Shutdown()
+	if err := store.DB.Create(&model.AgentShare{ID: 1, AgentID: shareTestAgentID, OwnerID: shareTestOwnerA, SharedTo: shareTestUserB, Status: model.AgentShareStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range model.CLIProfiles() {
+		if err := store.DB.Model(&model.Agent{}).Where("id = ?", shareTestAgentID).Update("agent_client_type", p.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := m.authenticateAgent(shareTestAgentID, shareTestPlainKey, shareTestUserB); err == nil {
+			t.Fatalf("shared login allowed: %s", p.ID)
+		}
+	}
+}

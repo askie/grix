@@ -63,23 +63,32 @@ class _Body extends StatelessWidget {
                     Obx(
                       () => Text(
                         c.allEnabledHint.value
-                            ? '当前未单独配置：全部类型均可用（与历史行为一致）。保存后将按勾选列表生效；国内区可关掉海外 CLI。'
-                            : '仅勾选的类型会出现在用户端创建/安装列表；已存在的未勾选类型 Agent 仍可正常使用。改动最多 1 分钟生效。',
-                        style: const TextStyle(fontSize: 12, color: Colors.grey),
+                            ? '保存后将按勾选列表生效。'
+                            : '勾选的类型可供创建和安装。关闭常规类型不影响已有 Agent。改动最多 1 分钟生效。',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        TextButton(
-                          onPressed: () => c.selectAll(true),
-                          child: const Text('全选'),
-                        ),
-                        TextButton(
-                          onPressed: () => c.selectAll(false),
-                          child: const Text('全不选'),
-                        ),
-                      ],
+                    const Text('试点类型需逐个启用，仅支持主人私聊。关闭后，已有 Agent 下次连接或重连时将被拒绝。'),
+                    const SizedBox(height: 8),
+                    Obx(
+                      () => c.items.any((item) => item.optIn == false)
+                          ? Row(
+                              children: [
+                                TextButton(
+                                  onPressed: () => c.selectAll(true),
+                                  child: const Text('全选常规类型'),
+                                ),
+                                TextButton(
+                                  onPressed: () => c.selectAll(false),
+                                  child: const Text('取消常规选择'),
+                                ),
+                              ],
+                            )
+                          : const Text('请逐项确认类型，批量操作需要服务端提供类型分类。'),
                     ),
                     const Divider(height: 16),
                     Obx(
@@ -91,7 +100,11 @@ class _Body extends StatelessWidget {
                               dense: true,
                               value: c.items[i].enabled,
                               title: Text(c.items[i].label),
-                              subtitle: Text(c.items[i].type),
+                              subtitle: Text(
+                                c.items[i].optIn == true
+                                    ? '${c.items[i].type} · 试点'
+                                    : c.items[i].type,
+                              ),
                               onChanged: (v) {
                                 if (v == null) return;
                                 c.toggle(i, v);

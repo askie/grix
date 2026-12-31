@@ -19,7 +19,11 @@ func (m *Manager) sendShareSet(conn *agentConn, agentID int64, sendIfEmpty bool)
 	if conn == nil || agentID <= 0 || store.DB == nil {
 		return
 	}
-	activeShares, err := loadActiveSharedToIDs(agentID)
+	var activeShares []int64
+	var err error
+	if _, privateOnly := model.LookupCLIProfile(conn.clientType); !privateOnly {
+		activeShares, err = loadActiveSharedToIDs(agentID)
+	}
 	if err != nil {
 		logger.L.Warnf("load agent shares for control_share_set failed agent=%d err=%v", agentID, err)
 		return
@@ -95,10 +99,14 @@ func (m *Manager) enforceAuthorizedShareConns(agentID int64) {
 		return
 	}
 	var agent model.Agent
-	if err := store.DB.Select("id", "owner_id").First(&agent, agentID).Error; err != nil {
+	if err := store.DB.Select("id", "owner_id", "agent_client_type").First(&agent, agentID).Error; err != nil {
 		return
 	}
-	activeShares, err := loadActiveSharedToIDs(agentID)
+	var activeShares []int64
+	var err error
+	if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); !privateOnly {
+		activeShares, err = loadActiveSharedToIDs(agentID)
+	}
 	if err != nil {
 		return
 	}

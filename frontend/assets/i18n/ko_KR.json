@@ -1961,6 +1961,7 @@
   "system_write_config_failed": "LLM 설정 쓰기 실패",
   "system_agent_created_starting": "에이전트 \"@name\" 생성됨, 시작 중...",
   "system_remote_create_failed": "원격 에이전트 생성 실패",
+  "system_binding_cleanup_failed": "@name 연결 및 정리에 실패했습니다. 목록에서 연결되지 않은 에이전트를 확인하고 삭제한 후 다시 시도하세요.",
   "system_binding_pending": "@name 연결이 확인되지 않았습니다. 다시 만들기 전에 에이전트 목록을 확인하세요.",
   "system_cli_upgrade": "CLI 업그레이드",
   "system_local_add_failed": "로컬 커넥터 추가 실패",

@@ -112,7 +112,7 @@ func validateGroupMemberTargets(operatorID int64, memberIDs []int64, memberTypes
 
 	if len(agentIDs) > 0 {
 		var agents []model.Agent
-		if err := store.DB.Select("id", "owner_id", "status", "media_capability").
+		if err := store.DB.Select("id", "owner_id", "status", "media_capability", "agent_client_type").
 			Where("id IN ?", agentIDs).
 			Find(&agents).Error; err != nil {
 			return err
@@ -129,7 +129,7 @@ func validateGroupMemberTargets(operatorID int64, memberIDs []int64, memberTypes
 			if agent.OwnerID != operatorID {
 				return ErrMemberAgentNotOwned
 			}
-			if agent.Status != 1 {
+			if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); privateOnly || agent.Status != 1 {
 				return ErrMemberAgentUnavailable
 			}
 			// 语音 agent 仅用于实时语音通话，禁止加入群聊

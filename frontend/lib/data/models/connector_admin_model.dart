@@ -17,6 +17,7 @@ class ConnectorAdminErrorCode {
   static const String timeout = 'timeout';
   static const String disconnected = 'disconnected';
   static const String bindingUnknown = 'binding_unknown';
+  static const String rollbackFailed = 'rollback_failed';
 
   /// 请求者不是该 agent 的主人（被共享者一律拒绝）。
   static const String forbidden = 'forbidden';

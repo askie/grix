@@ -5,10 +5,13 @@ class AgentClientTypeItem {
     required this.type,
     required this.label,
     required this.enabled,
+    this.optIn,
   });
 
   final String type;
   final String label;
+  // Older servers do not classify types. Never bulk-enable an unknown row.
+  final bool? optIn;
   bool enabled;
 
   factory AgentClientTypeItem.fromJson(Map<String, dynamic> json) {
@@ -16,15 +19,13 @@ class AgentClientTypeItem {
       type: (json['type'] ?? '').toString(),
       label: (json['label'] ?? '').toString(),
       enabled: json['enabled'] == true,
+      optIn: json['opt_in'] as bool?,
     );
   }
 }
 
 class AgentClientTypesSettings {
-  AgentClientTypesSettings({
-    required this.items,
-    required this.allEnabled,
-  });
+  AgentClientTypesSettings({required this.items, required this.allEnabled});
 
   final List<AgentClientTypeItem> items;
   final bool allEnabled;
@@ -35,9 +36,7 @@ class AgentClientTypesSettings {
     if (rawItems is List) {
       for (final item in rawItems) {
         if (item is Map) {
-          items.add(
-            AgentClientTypeItem.fromJson(item.cast<String, dynamic>()),
-          );
+          items.add(AgentClientTypeItem.fromJson(item.cast<String, dynamic>()));
         }
       }
     }
