@@ -126,7 +126,7 @@ func HandleAgentConnectorAdmin(_ HubInterface, conn ConnInterface, pkt *protocol
 		return
 	}
 
-	// 等回执最长 18s，必须离开读泵。
+	// 单次等回执最长 18s，创建超时可重试一次，必须离开读泵。
 	seq := pkt.Seq
 	go func() {
 		var resp protocol.AgentConnectorAdminRespPayload
@@ -146,17 +146,29 @@ func runConnectorAdminPassthrough(
 	args map[string]any,
 ) protocol.AgentConnectorAdminRespPayload {
 	// Recheck opt-in on the write path even when the app cached an older catalog.
-	if op == connectorAdminOpInstall {
-		target := strings.TrimSpace(connectorAdminArgString(args, "agent_type"))
+	if op == connectorAdminOpInstall || op == connectorAdminOpAddAgent {
+		key := "agent_type"
+		if op == connectorAdminOpAddAgent {
+			key = "client_type"
+		}
+		target := strings.TrimSpace(connectorAdminArgString(args, key))
 		if target == "" {
-			return protocol.AgentConnectorAdminRespPayload{Error: "agent_type is required", ErrorCode: "invalid_payload"}
+			return protocol.AgentConnectorAdminRespPayload{Error: key + " is required", ErrorCode: "invalid_payload"}
 		}
 		if p, optIn := model.LookupCLIProfile(target); optIn {
 			enabled, err := systemsetting.IsAgentClientTypeEnabled(p.ID)
 			if err != nil || !enabled {
 				return protocol.AgentConnectorAdminRespPayload{Error: "agent type is not enabled", ErrorCode: "forbidden"}
 			}
-			args = map[string]any{"agent_type": p.ID}
+			if op == connectorAdminOpInstall {
+				upgrade, _ := args["upgrade"].(bool)
+				args = map[string]any{"agent_type": p.ID}
+				if upgrade {
+					args["upgrade"] = true
+				}
+			} else {
+				args[key] = p.ID
+			}
 		}
 	}
 	result, err := connectorAdminDispatch(mgr, agentID, userID, op, args)
@@ -173,7 +185,7 @@ func runConnectorAdminPassthrough(
 }
 
 // runConnectorAdminCreateAgent 由后端组合「建 Agent 行 → 下发 add_agent」。
-// 下发失败就把刚建的 Agent 行删掉，不给用户留下一个连不上的孤儿 agent。
+// 明确拒绝才回滚。回执丢失时保留同一 Agent ID，避免误删已落盘的绑定。
 func runConnectorAdminCreateAgent(
 	mgr *wsagentapi.Manager,
 	userID, channelAgentID int64,
@@ -211,14 +223,21 @@ func runConnectorAdminCreateAgent(
 		"ws_url":      wsURL,
 		"agent_id":    strconv.FormatInt(created.ID, 10),
 		"api_key":     created.APIKey,
-		"client_type": clientType,
+		"client_type": created.AgentClientType,
 	}
 	result, err := connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
-	if err != nil {
+	pending := false
+	if errors.Is(err, wsagentapi.ErrConnectorAdminTimeout) || (result != nil && result.ErrorCode == wsagentapi.ConnectorAdminErrTimeout) {
+		// Retry the exact add, never the create. Older connectors may reject a
+		// duplicate even after persisting the first request, so keep it on error.
+		result, err = connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
+		pending = err != nil || result == nil || result.ErrorCode != "" || result.Error != ""
+	} else if err != nil {
 		rollbackConnectorAdminAgent(userID, created.ID, err.Error())
 		return connectorAdminErrorResp(err)
-	}
-	if result.ErrorCode != "" || result.Error != "" {
+	} else if result == nil || result.ErrorCode == "binding_unknown" {
+		pending = true
+	} else if result.ErrorCode != "" || result.Error != "" {
 		rollbackConnectorAdminAgent(userID, created.ID, result.Error)
 		return protocol.AgentConnectorAdminRespPayload{
 			Error:     result.Error,
@@ -231,13 +250,14 @@ func runConnectorAdminCreateAgent(
 
 	// 只回客户端本来就能从 REST 创建接口拿到的字段。
 	return protocol.AgentConnectorAdminRespPayload{Result: map[string]any{
-		"agent_id":     strconv.FormatInt(created.ID, 10),
-		"agent_name":   created.AgentName,
-		"api_key":      created.APIKey,
-		"api_key_hint": created.APIKeyHint,
-		"api_endpoint": created.APIEndpoint,
-		"client_type":  created.AgentClientType,
-		"session_id":   created.SessionID,
+		"binding_pending": pending,
+		"agent_id":        strconv.FormatInt(created.ID, 10),
+		"agent_name":      created.AgentName,
+		"api_key":         created.APIKey,
+		"api_key_hint":    created.APIKeyHint,
+		"api_endpoint":    created.APIEndpoint,
+		"client_type":     created.AgentClientType,
+		"session_id":      created.SessionID,
 	}}
 }
 

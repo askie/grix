@@ -1771,7 +1771,8 @@ class ImService extends GetxService {
       );
     } else {
       _connectorAdminPending[seq] = completer;
-      Future.delayed(const Duration(seconds: 25), () {
+      // create_agent may replay one timed-out add with the same agent ID.
+      Future.delayed(Duration(seconds: op == 'create_agent' ? 45 : 25), () {
         if (_connectorAdminPending.remove(seq) != null &&
             !completer.isCompleted) {
           completer.completeError(

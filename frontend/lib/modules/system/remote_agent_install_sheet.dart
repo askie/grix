@@ -242,6 +242,15 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
       );
     } catch (e) {
       if (!mounted || gen != _generation) return;
+      if (e is ConnectorAdminException &&
+          (e.code == ConnectorAdminErrorCode.timeout ||
+              e.code == ConnectorAdminErrorCode.disconnected ||
+              e.code == ConnectorAdminErrorCode.bindingUnknown)) {
+        Navigator.of(context).pop();
+        CustomToast.show('system_binding_pending'.trParams({'name': name}));
+        await Get.find<AgentService>().loadAgents();
+        return;
+      }
       setState(() {
         _busyType = '';
         _busyMessage = '';
@@ -255,6 +264,11 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     // 收尾在弹窗关掉之后继续跑：configureAndOpenNewAgent 不依赖本 widget 的
     // context，也不能被 mounted 判断挡掉，否则中转配置和跳会话会被静默跳过。
     Navigator.of(context).pop();
+    if (created.bindingPending) {
+      CustomToast.show('system_binding_pending'.trParams({'name': name}));
+      await Get.find<AgentService>().loadAgents();
+      return;
+    }
     CustomToast.show(
       'system_agent_created_starting'.trParams({'name': name}),
       isError: false,
@@ -277,7 +291,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     int gen,
   ) async {
     try {
-      await _client.install(item.agentType);
+      await _client.install(item.agentType, upgrade: item.needsUpgrade);
     } catch (e) {
       CustomToast.show(_describe(e));
       return _failureOf(e);
@@ -609,7 +623,12 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
                 item.installed
                     ? 'remote_install_installed'.tr
                     : manual
-                    ? 'system_manual_install_required'.tr
+                    ? [
+                        'system_manual_install_required'.tr,
+                        if (item.requirement.isNotEmpty) item.requirement,
+                      ].join(' · ')
+                    : item.needsUpgrade
+                    ? '${'system_cli_upgrade'.tr} · ${item.requirement}'
                     : 'remote_install_not_installed'.tr,
                 style: TextStyle(
                   fontSize: 12,

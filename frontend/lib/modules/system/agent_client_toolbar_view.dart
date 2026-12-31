@@ -56,7 +56,8 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
     _supportedInstalls.assignAll({
       for (final item in list)
         item.agentType: item.canInstall(
-          optIn: systemAgentClientTypeMeta(item.agentType)?.requiresOptIn == true,
+          optIn:
+              systemAgentClientTypeMeta(item.agentType)?.requiresOptIn == true,
         ),
     });
   }
@@ -415,9 +416,12 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
               final probeOnly = probes
                   .where((probe) => !_hasAgentNamed(agents, probe.agentName))
                   .toList();
+              final requirement = installedClient?.requirement ?? '';
               final emptyText =
                   !_supportsInstall(meta) && installedClient?.installed != true
-                  ? '${meta.command} · ${'system_manual_install_required'.tr}'
+                  ? '${requirement.isEmpty ? meta.command : requirement} · ${'system_manual_install_required'.tr}'
+                  : installedClient?.needsUpgrade == true
+                  ? '${'system_cli_upgrade'.tr} · $requirement'
                   : installedClient == null
                   ? 'system_no_deployed_agents'.trParams({'label': meta.label})
                   : installedClient.installed
@@ -496,7 +500,11 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
                     );
                   },
                   icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text('system_install'.tr),
+                  label: Text(
+                    installedClient?.needsUpgrade == true
+                        ? 'system_cli_upgrade'.tr
+                        : 'system_install'.tr,
+                  ),
                 );
               }
               return const SizedBox.shrink();
@@ -757,17 +765,13 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
         return;
       }
 
-      final wsUrl = agent.apiEndpoint.isNotEmpty
-          ? agent.apiEndpoint
-          : 'wss://grix.dhf.pub/v1/agent-api/ws';
-
-      final added = await _service.addAgent({
+      final added = await _service.bindCreatedAgent({
         'name': name,
-        'ws_url': wsUrl,
+        'ws_url': agent.apiEndpoint,
         'agent_id': agent.id,
         'api_key': agent.apiKey,
         'client_type': clientType,
-      });
+      }, rollback: agentService.deleteAgent);
 
       if (!added) {
         CustomToast.show(_connectorError());

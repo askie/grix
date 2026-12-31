@@ -323,7 +323,11 @@ class _AgentInstallerViewState extends State<AgentInstallerView> {
             FilledButton.icon(
               onPressed: _startInstall,
               icon: const Icon(Icons.download_rounded, size: 18),
-              label: Text('agent_installer_start'.tr),
+              label: Text(
+                _service.needsCliUpgrade(widget.meta.clientType)
+                    ? 'system_cli_upgrade'.tr
+                    : 'agent_installer_start'.tr,
+              ),
             ),
 
           // 前置缺失 → 根据是否有自动安装命令显示不同按钮

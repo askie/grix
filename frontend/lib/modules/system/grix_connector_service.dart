@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:dio/dio.dart';
 import 'package:get/get.dart' hide Response;
+import 'package:path/path.dart' as path_util;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,13 +66,68 @@ enum ConnectorUpgradeOutcome {
 }
 
 class GrixConnectorService extends GetxService {
-  static const int _healthPort = 19579;
-  static const int _adminPort = 19580;
-  static const String _healthBase = 'http://127.0.0.1:$_healthPort';
-  static const String _adminBase = 'http://127.0.0.1:$_adminPort';
+  GrixConnectorService({Map<String, String>? environment})
+    : _environment = environment ?? Platform.environment;
+
+  final Map<String, String> _environment;
+  String get _healthBase =>
+      _loopbackBase('health-port', 'GRIX_HEALTH_PORT', '19579');
+  String get _adminBase =>
+      _loopbackBase('admin-port', 'GRIX_ADMIN_PORT', '19580');
+
+  // The daemon writes these files after binding. Re-read them across restarts.
+  String _loopbackBase(String fileName, String variable, String fallback) {
+    final home = _environment['HOME'] ?? _environment['USERPROFILE'];
+    final configured = _environment['GRIX_CONNECTOR_HOME'];
+    final root = configured != null && configured.isNotEmpty
+        ? configured
+        : home == null
+        ? null
+        : path_util.join(home, '.grix');
+    var value = _environment[variable] ?? fallback;
+    if (root != null) {
+      final portFile = File(path_util.join(root, 'data', fileName));
+      final type = FileSystemEntity.typeSync(portFile.path, followLinks: false);
+      if (type != FileSystemEntityType.notFound) {
+        if (type != FileSystemEntityType.file || portFile.lengthSync() > 16) {
+          throw const FormatException('Invalid connector port file');
+        }
+        value = portFile.readAsStringSync();
+      }
+    }
+    final raw = value.trim();
+    final port = RegExp(r'^[0-9]{1,5}$').hasMatch(raw)
+        ? int.tryParse(raw)
+        : null;
+    if (port == null || port < 1 || port > 65535) {
+      throw const FormatException('Invalid connector port');
+    }
+    return 'http://127.0.0.1:$port';
+  }
+
+  // Check non-default listeners without credentials before sending secrets.
+  Future<String> _credentialBase({bool checkListener = false}) async {
+    final base = _adminBase;
+    if (checkListener || base != 'http://127.0.0.1:19580') {
+      final resp = await _dio.get('$base/api/agents');
+      final rows = resp.data;
+      if (resp.statusCode != 200 ||
+          rows is! List ||
+          !rows.every(
+            (a) =>
+                a is Map &&
+                a['name'] is String &&
+                (a['wsConnected'] is bool || a['alive'] is bool),
+          )) {
+        throw const FormatException('Unexpected connector admin response');
+      }
+    }
+    return base;
+  }
 
   final _dio = Dio(
     BaseOptions(
+      followRedirects: false,
       connectTimeout: const Duration(seconds: 3),
       receiveTimeout: const Duration(seconds: 5),
     ),
@@ -1719,7 +1775,7 @@ class GrixConnectorService extends GetxService {
   }) async {
     try {
       final resp = await _dio.put(
-        '$_adminBase/api/proxy/agents/${Uri.encodeComponent(name)}/relay-credential',
+        '${await _credentialBase()}/api/proxy/agents/${Uri.encodeComponent(name)}/relay-credential',
         data: {
           'agent_id': agentId,
           'virtual_key': virtualKey,
@@ -1763,26 +1819,73 @@ class GrixConnectorService extends GetxService {
     }
   }
 
-  /// 添加 agent
-  Future<bool> addAgent(Map<String, dynamic> config) async {
-    try {
-      final resp = await _dio.post(
-        '$_adminBase/api/agents',
-        data: config,
-        options: Options(receiveTimeout: const Duration(seconds: 60)),
-      );
-      if (resp.statusCode == 201) {
-        await checkHealth();
-        return true;
-      }
-      lastError.value = resp.data?['error'] ?? 'system_add_failed'.tr;
-      return false;
-    } catch (e) {
-      lastError.value = e is DioException
-          ? (e.response?.data?['error'] ?? 'system_add_failed'.tr)
-          : e.toString();
+  /// Only compensate a newly created backend row on a definite rejection.
+  /// Replay one ambiguous POST on the same listener with the original ID.
+  Future<bool> bindCreatedAgent(
+    Map<String, dynamic> config, {
+    required Future<bool> Function(String id) rollback,
+  }) async {
+    final id = config['agent_id'] as String;
+    final name = config['name'] as String;
+    final pending = 'system_binding_pending'.trParams({'name': name});
+    Future<bool> reject(String error) async {
+      lastError.value = await rollback(id) ? error : pending;
       return false;
     }
+
+    if ((config['ws_url'] as String).trim().isEmpty ||
+        (config['api_key'] as String).trim().isEmpty) {
+      return reject('system_local_add_failed'.tr);
+    }
+    final String base;
+    try {
+      base = await _credentialBase(checkListener: true);
+    } catch (_) {
+      return reject('system_local_add_failed'.tr);
+    }
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final resp = await _dio.post(
+          '$base/api/agents',
+          data: config,
+          options: Options(receiveTimeout: const Duration(seconds: 60)),
+        );
+        if (resp.statusCode == 201) {
+          lastError.value = '';
+          return true;
+        }
+      } on DioException catch (e) {
+        final data = e.response?.data;
+        if (attempt == 0 &&
+            e.response?.statusCode == 422 &&
+            data is Map &&
+            data['code'] == 'ADD_REJECTED') {
+          return reject(
+            _extractErrorMessage(data) ?? 'system_local_add_failed'.tr,
+          );
+        }
+      }
+    }
+    // A lost response on an older connector can look like a duplicate.
+    try {
+      final rows = (await _dio.get('$base/api/agents')).data;
+      if (rows is List &&
+          rows.any(
+            (a) =>
+                a is Map &&
+                a['agentId']?.toString() == id &&
+                a['clientType'] == config['client_type'] &&
+                a['name'] == name &&
+                a['wsConnected'] == true,
+          )) {
+        lastError.value = '';
+        return true;
+      }
+    } catch (_) {
+      // No proof of either outcome. Never delete a potentially live agent.
+    }
+    lastError.value = pending;
+    return false;
   }
 
   /// 移除指定 agent
@@ -1818,12 +1921,19 @@ class GrixConnectorService extends GetxService {
   }
 
   /// POST /api/install → 触发安装
+  bool needsCliUpgrade(String agentType) => installedClients.any(
+    (item) => item.clientType == agentType && item.needsUpgrade,
+  );
+
   Future<bool> installAgentViaApi(String agentType) async {
     try {
       lastError.value = '';
       final resp = await _dio.post(
         '$_adminBase/api/install',
-        data: {'agentType': agentType},
+        data: {
+          'agentType': agentType,
+          if (needsCliUpgrade(agentType)) 'upgrade': true,
+        },
         // POST waits for prerequisite checks, registry retries and verification.
         options: Options(receiveTimeout: const Duration(minutes: 10)),
       );
@@ -2336,7 +2446,12 @@ class InstalledClientCommand {
   final String path;
   final String version;
 
+  final String requirement;
+  bool get needsUpgrade =>
+      !installed && path.isNotEmpty && requirement.isNotEmpty;
+
   const InstalledClientCommand({
+    this.requirement = '',
     required this.clientType,
     this.command = '',
     this.installed = false,
@@ -2346,6 +2461,7 @@ class InstalledClientCommand {
 
   factory InstalledClientCommand.fromJson(Map<String, dynamic> json) =>
       InstalledClientCommand(
+        requirement: json['requirement']?.toString() ?? '',
         clientType: json['client_type'] ?? json['clientType'] ?? '',
         command: json['command'] ?? '',
         installed: json['installed'] ?? false,

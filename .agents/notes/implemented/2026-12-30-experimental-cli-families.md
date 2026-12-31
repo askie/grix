@@ -12,7 +12,9 @@
 
 实验品牌的目录卡 open 使用 90 秒动作预算，覆盖连接器 60 秒冷启动及清理，跨节点同步延长等待。接收端保留额外 5 秒用于结果路由。超过最终期限的回执不再改写过期动作，独立的绑定状态更新仍可生效。单轮任务保留已有 ready、busy、stopped 枚举，附加 onDemand 表示有有效绑定时按需启动。
 
-Flutter 系统探测页用同一份服务端允许列表过滤手动安装品牌。列表缺失或品牌未启用时隐藏相应条目，避免离线默认开放。手动安装条目只显示通用终端图标，不提供自动安装。
+Flutter 系统探测页用同一份服务端允许列表过滤手动安装品牌。列表缺失或品牌未启用时隐藏相应条目，避免离线默认开放。品牌图标由 App 内置。是否支持安装由当前主机目录决定。手机请求 `verify_profiles: true` 时只额外检查有最低版本或子命令要求的 CLI。手动安装条目展示未满足的要求，支持安装的旧版本由用户显式选择升级。远程创建、直接添加和安装均在后端检查部署开关。
+
+桌面端读取连接器写出的本机端口。创建后若未发送添加请求或连接器明确拒绝，按刚创建的 ID 回滚。手机由后端进行相同补偿。等待回执超时允许用原配置重试一次，不能重新创建或直接删除已有记录。仍不确定时保留记录并提示用户核对，手机响应使用可选字段 `binding_pending`，确认前不自动开通中转或跳转会话。
 
 模型和推理由已声明的动作及当前绑定清单共同决定。服务端以回读结果更新会话投影，空档位移除旧值。单轮 CLI 标注下次调用时传参。跨会话偏好由连接器按品牌和 Agent ID 维护。
 
@@ -41,5 +43,7 @@ Kilo、MiMo、Goose、Vibe、ZCode、OpenClaude、Continue 和 Aider 可由主�
 非空列表仍是完整白名单。未增加数据库列、NATS 主题或客户端必填字段。连接器仍负责原生协议，服务端使用既有消息和绑定结构。缺少真实环境验证时保持关闭。
 
 ## Verification
+
+`backend/internal/ws/handler/agent_connector_admin_test.go` 覆盖部署开关、明确拒绝和回执丢失。Flutter 的 `connector_binding_test.dart` 和 `remote_agent_install_sheet_test.dart` 覆盖端口发现、本机补偿与升级提示。
 
 `backend/internal/ws/agentapi/cli_profiles_test.go` 核对选型、主人私聊、协议字段、绑定键、工具栏、目录卡重投和授权范围。`backend/internal/ws/handler/cli_profiles_test.go` 覆盖 provider 映射。安装指引测试覆盖默认隐藏和显式启用。系统模块的 agent_probe_grouping_test.dart 检查允许列表、现有探测命中、已安装命令和六个按需启动的品牌。

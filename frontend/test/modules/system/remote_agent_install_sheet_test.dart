@@ -224,6 +224,31 @@ void main() {
     },
   );
 
+  testWidgets('shows explicit upgrade and manual native requirements', (
+    tester,
+  ) async {
+    final im = _ScriptedImService(
+      progressStatus: 'done',
+      extra: [
+        {
+          'agentType': 'cline',
+          'supported': true,
+          'installedPath': '/bin/cline',
+          'requirement': 'cline >= 3.0.66',
+        },
+        {'agentType': 'aider', 'supported': false, 'requirement': 'aider.exe'},
+      ],
+    );
+    Get.put<ImService>(im);
+    await openSheet(tester);
+    expect(find.text('Upgrade CLI · cline >= 3.0.66'), findsOneWidget);
+    expect(
+      find.text('Manual installation required · aider.exe'),
+      findsOneWidget,
+    );
+    expect(im.ops, ['list_installable']);
+  });
+
   testWidgets('lists installable types from the {platform, agents} envelope', (
     tester,
   ) async {

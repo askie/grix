@@ -2020,6 +2020,8 @@
   "system_write_config_failed": "写入大模型配置失败",
   "system_agent_created_starting": "Agent \"@name\" 创建成功，正在启动...",
   "system_remote_create_failed": "远程创建 Agent 失败",
+  "system_binding_pending": "尚未确认 @name 是否已连接，请先检查 Agent 列表，避免重复创建。",
+  "system_cli_upgrade": "升级 CLI",
   "system_local_add_failed": "本地 Connector 添加失败",
   "system_install_command": "安装 @command",
   "system_no_providers": "暂无提供商配置",

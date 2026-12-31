@@ -1959,6 +1959,8 @@
   "system_write_config_failed": "LLM-Konfiguration konnte nicht geschrieben werden",
   "system_agent_created_starting": "Agent \"@name\" erstellt, wird gestartet...",
   "system_remote_create_failed": "Remote-Erstellung des Agents fehlgeschlagen",
+  "system_binding_pending": "Die Verbindung von @name ist unbestätigt. Prüfe vor dem erneuten Erstellen die Agentenliste.",
+  "system_cli_upgrade": "CLI aktualisieren",
   "system_local_add_failed": "Lokaler Connector: Hinzufügen fehlgeschlagen",
   "system_install_command": "@command installieren",
   "system_no_providers": "Keine Anbieter konfiguriert",

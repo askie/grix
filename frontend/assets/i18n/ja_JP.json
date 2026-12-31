@@ -1961,6 +1961,8 @@
   "system_write_config_failed": "LLM設定の書き込みに失敗しました",
   "system_agent_created_starting": "エージェント \"@name\" を作成しました。起動中...",
   "system_remote_create_failed": "リモートでのエージェント作成に失敗しました",
+  "system_binding_pending": "@name の接続は未確認です。再作成する前にエージェント一覧を確認してください。",
+  "system_cli_upgrade": "CLI を更新",
   "system_local_add_failed": "ローカルコネクターへの追加に失敗しました",
   "system_install_command": "@command をインストール",
   "system_no_providers": "プロバイダー設定がありません",

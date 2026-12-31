@@ -490,7 +490,12 @@ extension _ImServiceRuntime on ImService {
     _sessionBindPending.clear();
     for (final c in _connectorAdminPending.values) {
       if (!c.isCompleted) {
-        c.completeError(ConnectorAdminException('im_disconnected'.tr));
+        c.completeError(
+          ConnectorAdminException(
+            'im_disconnected'.tr,
+            code: ConnectorAdminErrorCode.disconnected,
+          ),
+        );
       }
     }
     _connectorAdminPending.clear();

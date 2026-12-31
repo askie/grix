@@ -60,7 +60,43 @@ void main() {
     expect(list.agents.first.installed, isTrue);
     expect(list.agents[1].installed, isFalse);
     expect(im.calls.single['op'], 'list_installable');
+    expect(im.calls.single['args'], {'verify_profiles': true});
     expect(im.calls.single['agent_id'], 'agent-channel');
+  });
+
+  test('verified catalog distinguishes upgrade, manual and ready', () async {
+    im.nextResult = {
+      'agents': [
+        {
+          'agentType': 'cline',
+          'installedPath': '/bin/cline',
+          'requirement': 'cline >= 3.0.66',
+          'supported': true,
+        },
+        {
+          'agentType': 'droid',
+          'installedPath': '/bin/droid',
+          'requirement': 'droid >= 0.236.0',
+          'supported': false,
+        },
+        {'agentType': 'kilo', 'installed': true},
+      ],
+    };
+    final items = (await client.listInstallable()).agents;
+    expect(items.first.needsUpgrade, isTrue);
+    expect(items[1].canInstall(optIn: true), isFalse);
+    expect(items.last.needsUpgrade, isFalse);
+    im.nextResult = {'agentType': 'cline', 'status': 'started'};
+    await client.install('cline', upgrade: true);
+    expect(im.calls.last['args'], {'agent_type': 'cline', 'upgrade': true});
+    im.nextResult = {'agent_id': '123', 'binding_pending': true};
+    expect(
+      (await client.createAgent(
+        agentName: 'c',
+        clientType: 'cline',
+      )).bindingPending,
+      isTrue,
+    );
   });
 
   test('install sends the agent_type arg', () async {
@@ -125,6 +161,20 @@ void main() {
 
     expect(progress.isError, isTrue);
     expect(progress.error, 'npm exited 1');
+  });
+
+  test('missing creation identity is an unknown binding outcome', () async {
+    im.nextResult = {'agent_name': 'lost'};
+    await expectLater(
+      client.createAgent(agentName: 'lost', clientType: 'cline'),
+      throwsA(
+        isA<ConnectorAdminException>().having(
+          (e) => e.code,
+          'code',
+          ConnectorAdminErrorCode.bindingUnknown,
+        ),
+      ),
+    );
   });
 
   test('createAgent returns the fields the backend echoes back', () async {

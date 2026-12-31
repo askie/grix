@@ -1959,6 +1959,8 @@
   "system_write_config_failed": "Не удалось записать конфигурацию LLM",
   "system_agent_created_starting": "Агент «@name» создан, запускается...",
   "system_remote_create_failed": "Не удалось создать агента удалённо",
+  "system_binding_pending": "Подключение @name не подтверждено. Проверьте список агентов перед повторным созданием.",
+  "system_cli_upgrade": "Обновить CLI",
   "system_local_add_failed": "Не удалось добавить в локальный коннектор",
   "system_install_command": "Установить @command",
   "system_no_providers": "Нет конфигураций провайдеров",

@@ -21,17 +21,18 @@ class ConnectorAdminClient {
     final result = await _im.requestConnectorAdmin(
       agentId: channelAgentId,
       op: 'list_installable',
+      args: {'verify_profiles': true},
     );
     return ConnectorInstallableList.fromResponse(result);
   }
 
   /// 触发安装。连接器是异步受理：立即回 {agentType, status:"started"}，
   /// 已经在装则回 in_progress；两种都表示"已受理"，进度用 [installProgress] 轮询。
-  Future<void> install(String agentType) async {
+  Future<void> install(String agentType, {bool upgrade = false}) async {
     final result = await _im.requestConnectorAdmin(
       agentId: channelAgentId,
       op: 'install',
-      args: {'agent_type': agentType},
+      args: {'agent_type': agentType, if (upgrade) 'upgrade': true},
     );
     if (systemAgentClientTypeMeta(agentType)?.requiresOptIn == true &&
         (result is! Map ||
@@ -60,7 +61,7 @@ class ConnectorAdminClient {
   }
 
   /// 建 agent：后端一次性完成「建 Agent 行 → 下发 add_agent 给该主机的连接器」，
-  /// 中途失败会把刚建的行删掉，不留孤儿。
+  /// 明确拒绝时回滚，未确认时返回 bindingPending，避免重复创建。
   Future<ConnectorCreatedAgent> createAgent({
     required String agentName,
     required String clientType,
@@ -70,8 +71,12 @@ class ConnectorAdminClient {
       op: 'create_agent',
       args: {'agent_name': agentName, 'client_type': clientType},
     );
-    if (result is! Map) {
-      throw const ConnectorAdminException('invalid create_agent response');
+    if (result is! Map ||
+        (result['agent_id']?.toString().trim() ?? '').isEmpty) {
+      throw const ConnectorAdminException(
+        'invalid create_agent response',
+        code: ConnectorAdminErrorCode.bindingUnknown,
+      );
     }
     return ConnectorCreatedAgent.fromJson(Map<String, dynamic>.from(result));
   }

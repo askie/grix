@@ -15,6 +15,8 @@ class ConnectorAdminErrorCode {
 
   /// 连接器没在时限内回执。
   static const String timeout = 'timeout';
+  static const String disconnected = 'disconnected';
+  static const String bindingUnknown = 'binding_unknown';
 
   /// 请求者不是该 agent 的主人（被共享者一律拒绝）。
   static const String forbidden = 'forbidden';
@@ -60,6 +62,8 @@ class ConnectorInstallableAgent {
     this.description = '',
     this.version = '',
     this.installed = false,
+    this.requirement = '',
+    this.installedPath = '',
     this.supported,
     this.installCommand = '',
     this.prerequisites = const [],
@@ -70,6 +74,10 @@ class ConnectorInstallableAgent {
   final String description;
   final String version;
   final bool installed;
+  final String requirement;
+  final String installedPath;
+  bool get needsUpgrade =>
+      !installed && installedPath.isNotEmpty && requirement.isNotEmpty;
   // Older connectors omit this flag. Only legacy types can assume support.
   final bool? supported;
   bool canInstall({required bool optIn}) => supported ?? !optIn;
@@ -93,6 +101,8 @@ class ConnectorInstallableAgent {
       description: json['description']?.toString() ?? '',
       version: json['version']?.toString() ?? '',
       installed: json['installed'] == true,
+      installedPath: json['installedPath']?.toString() ?? '',
+      requirement: json['requirement']?.toString() ?? '',
       supported: json.containsKey('supported')
           ? json['supported'] == true
           : null,
@@ -184,17 +194,20 @@ class ConnectorCreatedAgent {
   const ConnectorCreatedAgent({
     required this.agentId,
     required this.agentName,
+    this.bindingPending = false,
     this.clientType = '',
     this.sessionId = '',
   });
 
   final String agentId;
   final String agentName;
+  final bool bindingPending;
   final String clientType;
   final String sessionId;
 
   factory ConnectorCreatedAgent.fromJson(Map<String, dynamic> json) =>
       ConnectorCreatedAgent(
+        bindingPending: json['binding_pending'] == true,
         agentId: json['agent_id']?.toString() ?? '',
         agentName: json['agent_name']?.toString() ?? '',
         clientType: json['client_type']?.toString() ?? '',

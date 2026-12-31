@@ -2020,6 +2020,8 @@
   "system_write_config_failed": "Failed to write LLM configuration",
   "system_agent_created_starting": "Agent \"@name\" created, starting...",
   "system_remote_create_failed": "Failed to create Agent remotely",
+  "system_binding_pending": "Binding for @name is unconfirmed. Check the agent list before creating another agent.",
+  "system_cli_upgrade": "Upgrade CLI",
   "system_local_add_failed": "Failed to add to local Connector",
   "system_install_command": "Install @command",
   "system_no_providers": "No provider configurations",

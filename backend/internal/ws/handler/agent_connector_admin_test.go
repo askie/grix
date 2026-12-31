@@ -460,3 +460,82 @@ func TestConnectorAdminInstallRequiresOptIn(t *testing.T) {
 		t.Fatalf("unexpected dispatch after opt-in: %v", dispatched)
 	}
 }
+
+func TestConnectorAdminAddRequiresOptIn(t *testing.T) {
+	cleanup := setupSendMsgTest(t)
+	defer cleanup()
+	systemsetting.InvalidateAgentClientTypesSettingsCache()
+	defer systemsetting.InvalidateAgentClientTypesSettingsCache()
+	var calls int
+	stubConnectorAdminDispatch(t, func(op string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+		calls++
+		if op == connectorAdminOpAddAgent {
+			if args["client_type"] != "cline" || args["agent_id"] != "123" || args["api_key"] != "test" {
+				t.Error("lost add fields")
+			}
+		} else if args["agent_type"] != "cline" || args["upgrade"] != true || len(args) != 2 {
+			t.Error("unexpected install args")
+		}
+		return &wsagentapi.ConnectorAdminResult{}, nil
+	})
+	add := func(id string) string {
+		return runConnectorAdminPassthrough(nil, 1, 2, connectorAdminOpAddAgent, map[string]any{"client_type": id, "agent_id": "123", "api_key": "test"}).ErrorCode
+	}
+	for _, p := range model.CLIProfiles() {
+		if add(p.ID) != "forbidden" {
+			t.Fatal(p.ID)
+		}
+	}
+	if add("") != "invalid_payload" || calls != 0 {
+		t.Fatal("unexpected add")
+	}
+	if err := systemsetting.SaveAgentClientTypesSettings(systemsetting.AgentClientTypesSettings{Enabled: []string{"cline"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if add(" CLiNE ") != "" || add("amp") != "forbidden" {
+		t.Fatal("wrong add permission")
+	}
+	runConnectorAdminPassthrough(nil, 1, 2, connectorAdminOpInstall, map[string]any{"agent_type": " CLINE ", "upgrade": true, "force": true, "skipVerify": true})
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+}
+
+func TestConnectorAdminCreateRetriesLostAckWithoutDeletingBinding(t *testing.T) {
+	for _, recovered := range []bool{false, true} {
+		t.Run(strconv.FormatBool(recovered), func(t *testing.T) {
+			cleanup := setupSendMsgTest(t)
+			defer cleanup()
+			const ownerID = 9781
+			seedConnectorAdminOwner(t, ownerID)
+			var firstID string
+			calls := 0
+			stubConnectorAdminDispatch(t, func(op string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+				calls++
+				id := connectorAdminArgString(args, "agent_id")
+				if calls == 1 {
+					firstID = id
+					if recovered {
+						return nil, wsagentapi.ErrConnectorAdminTimeout
+					}
+					return &wsagentapi.ConnectorAdminResult{ErrorCode: "timeout"}, nil
+				}
+				if op != "add_agent" || id == "" || id != firstID {
+					t.Fatal("changed retry identity")
+				}
+				if !recovered {
+					return &wsagentapi.ConnectorAdminResult{Error: "already exists"}, nil
+				}
+				return &wsagentapi.ConnectorAdminResult{}, nil
+			})
+			resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, map[string]any{"agent_name": "keep-timeout", "client_type": "claude"})
+			result, ok := resp.Result.(map[string]any)
+			if !ok || calls != 2 || result["agent_id"] != firstID || result["binding_pending"] != !recovered {
+				t.Fatalf("wrong outcome: %s", resp.ErrorCode)
+			}
+			if a, found := loadConnectorAdminAgentByName(t, ownerID, "keep-timeout"); !found || a.Status == 3 {
+				t.Fatal("lost binding")
+			}
+		})
+	}
+}
