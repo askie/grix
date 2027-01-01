@@ -342,6 +342,17 @@ void main() {
       expect(find.text('确认压缩'), findsOneWidget);
       final im = Get.find<ImService>();
       if (change == 'session-switch') {
+        // 新会话也有同 ID 的工具栏，只有会话校验能拦下这次压缩。
+        final original = im.agentToolbars[sessionId]!;
+        im.agentToolbars['another-session'] = AgentToolbarModel(
+          sessionId: 'another-session',
+          agentId: original.agentId,
+          toolbarId: original.toolbarId,
+          revision: original.revision,
+          visible: true,
+          updatedAt: original.updatedAt,
+          items: original.items,
+        );
         Get.find<ChatController>().sessionId = 'another-session';
       } else if (change == 'running') {
         im.agentOutputStates[sessionId] = {
