@@ -342,6 +342,7 @@ class ConnectorAdminClient {
             'request_id': requestId,
             'name': agentName,
             'client_type': clientType,
+            if (clientType == 'zeroclaw') 'agent_alias': agentAlias,
             'api_key': key,
             'ws_url': url,
           },

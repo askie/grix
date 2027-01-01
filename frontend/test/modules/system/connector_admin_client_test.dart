@@ -198,6 +198,40 @@ void main() {
     },
   );
 
+  test('ZeroClaw retries the same alias with the original binding', () async {
+    im.respond = (op) => op == 'create_agent'
+        ? {
+            'agent_id': '42',
+            'agent_name': 'c',
+            'client_type': 'zeroclaw',
+            'binding_pending': true,
+            'api_key': 'fixture',
+            'api_endpoint': 'ws://invalid',
+          }
+        : {'name': 'c', 'started': true};
+    final created = await client.createAgent(
+      agentName: 'c',
+      clientType: 'zeroclaw',
+      agentAlias: 'team_1',
+      pollDelay: Duration.zero,
+      offerRetry: (_) async => true,
+      lookup: (id) async => AgentModel(
+        id: id,
+        agentName: 'c',
+        agentClientType: 'zeroclaw',
+        online: false,
+        apiEndpoint: 'ws://invalid',
+      ),
+    );
+    expect(created.bindingPending, isFalse);
+    expect(im.calls.map((e) => e['op']), ['create_agent', 'add_agent']);
+    for (final call in im.calls) {
+      expect(call['args']['agent_alias'], 'team_1');
+      expect(call['args']['request_id'], im.calls.first['args']['request_id']);
+    }
+    expect(im.calls.last['args']['agent_id'], '42');
+  });
+
   const pending = {
     'agent_id': '42',
     'agent_name': 'c',

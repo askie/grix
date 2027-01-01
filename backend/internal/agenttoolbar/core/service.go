@@ -383,6 +383,25 @@ func normalizeSnapshot(snapshot toolprotocol.Snapshot, buildInput BuildInput, pk
 	if snapshot.Items == nil {
 		snapshot.Items = []toolprotocol.Item{}
 	}
+	// A fresh click must also be safe while a turn is running. Never mutate
+	// options shared with another snapshot.
+	if buildInput.Run.HasActiveRun || buildInput.Binding.WorkerStatus == "busy" {
+		for i, item := range snapshot.Items {
+			switch item.ActionID {
+			case "thread_compact":
+				snapshot.Items[i].Disabled = true
+			case "session_control":
+				for j, option := range item.Options {
+					if option.OptionID == "unbind" {
+						options := append([]toolprotocol.Option(nil), item.Options...)
+						options[j].Disabled = true
+						snapshot.Items[i].Options = options
+						break
+					}
+				}
+			}
+		}
+	}
 	// library_skills 是纯 runtime 透传数据(不受 Visible 影响)，各 Package.Build()
 	// 不感知也不产出它，统一在这里从 Redis runtime profile 灌入。
 	snapshot.LibrarySkills = buildInput.Runtime.LibrarySkills

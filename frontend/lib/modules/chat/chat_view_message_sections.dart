@@ -2000,7 +2000,25 @@ Widget _buildChatAgentToolbarProgress(
         title: _buildThreadCompactConfirmTitle(item),
         content: _buildThreadCompactConfirmContent(toolbar, item),
       );
-      if (!confirmed) {
+      if (!confirmed ||
+          !context.mounted ||
+          controller.sessionId != toolbar.sessionId ||
+          controller.hasRunningExecutionForSession) {
+        return;
+      }
+      final current = controller.imService.getAgentToolbar(
+        controller.sessionId,
+      );
+      if (current == null ||
+          current.toolbarId != toolbar.toolbarId ||
+          current.agentId != toolbar.agentId ||
+          current.items.any((it) => it.loading) ||
+          !current.items.any(
+            (it) =>
+                it.itemId == item.itemId &&
+                it.actionId == item.actionId &&
+                !it.disabled,
+          )) {
         return;
       }
       await controller.imService.sendAgentToolbarAction(

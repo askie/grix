@@ -136,7 +136,7 @@ func TestStopOutputBySessionUsesAgentStopPath(t *testing.T) {
 
 func TestToolbarScopeFollowsBindingAndStopTarget(t *testing.T) {
 	ctx := context.Background()
-	in := selectGoldenInput("claude", selectGoldenScenario{online: true, actions: []string{"session_control"}, meta: map[string]any{"cli_binding_id": "v1"}})
+	in := selectGoldenInput("claude", selectGoldenScenario{online: true, actions: []string{"session_control", "thread_compact"}, meta: map[string]any{"cli_binding_id": "v1"}})
 	r := &stopBySessionResolver{input: in}
 	exec := &packageTestExecutor{}
 	svc := core.NewService(r, stopBySessionRegistry{pkg: claude.New()}, &stopBySessionCache{}, stopBySessionNotifier{}, exec)
@@ -163,7 +163,19 @@ func TestToolbarScopeFollowsBindingAndStopTarget(t *testing.T) {
 		t.Fatal(exec.localActions)
 	}
 	r.input.Run = toolruntime.RunState{HasActiveRun: true, CanStop: true, RunID: "one"}
+	click(current, "session_control", "select", "unbind", false)
+	click(current, "thread_compact", "click", "", false)
 	first = get()
+	compact, ok := first.FindItem("thread_compact")
+	if !ok || !compact.Disabled {
+		t.Fatal("busy compact enabled")
+	}
+	menu, _ := first.FindItem("session_control")
+	for _, opt := range menu.Options {
+		if opt.OptionID == "unbind" && !opt.Disabled {
+			t.Fatal("busy unbind enabled")
+		}
+	}
 	r.input.Run.RunID = "two"
 	click(first, "stop_output", "click", "", false)
 	click(get(), "stop_output", "click", "", true)

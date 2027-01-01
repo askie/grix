@@ -430,7 +430,11 @@ void showChatCommandListSheet(
       onLibrarySkillInserted: onLibrarySkillInserted,
       toolbarItem: toolbarItem,
       toolbar: toolbar,
-      showSkillLibrary: showSkillLibrary,
+      // OpenClaw publishes its host catalog at login without skill_refresh.
+      // Keep it read-only, never fall back to cached project skills for other agents.
+      showSkillLibrary:
+          showSkillLibrary &&
+          !(toolbar?.toolbarId.startsWith('agent-toolbar:openclaw:') ?? false),
       onSelected: (cmd) {
         // 仅前端记录最近使用，下次打开时置顶。
         if (Get.isRegistered<ChatSkillUsageService>()) {

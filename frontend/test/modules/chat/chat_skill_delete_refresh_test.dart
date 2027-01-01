@@ -113,7 +113,11 @@ void main() {
     ],
   });
 
-  Future<void> openSheet(WidgetTester tester, ImService imService) async {
+  Future<void> openSheet(
+    WidgetTester tester,
+    ImService imService, {
+    AgentToolbarModel? toolbar,
+  }) async {
     final item = skillsItem();
     await tester.pumpWidget(
       GetMaterialApp(
@@ -130,6 +134,7 @@ void main() {
               imService: imService,
               showSkillLibrary: true,
               toolbarItem: item,
+              toolbar: toolbar,
             ),
             child: const Text('open'),
           ),
@@ -141,6 +146,25 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
   }
+
+  testWidgets(
+    'OpenClaw keeps host skills read-only without requesting refresh',
+    (tester) async {
+      final im = _DeleteFakeImService();
+      await openSheet(
+        tester,
+        im,
+        toolbar: AgentToolbarModel.fromJson({
+          'agent_id': '42',
+          'session_id': 'session-1',
+          'toolbar_id': 'agent-toolbar:openclaw:v1',
+        }),
+      );
+      expect(im.refreshCalls, 0);
+      expect(find.text('keep-skill'), findsOneWidget);
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+    },
+  );
 
   Future<void> confirmDelete(WidgetTester tester) async {
     await tester.tap(find.byIcon(Icons.delete_outline).first);

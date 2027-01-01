@@ -35,7 +35,9 @@ func scopeDigest(values ...any) string {
 func sameActionScope(req toolprotocol.ActionRequest, current string) bool {
 	old := strings.TrimSpace(req.ToolbarID)
 	verb := strings.TrimSpace(req.OptionID)
-	if isStopOutputAction(req) || strings.TrimSpace(req.ActionID) == "session_control" && (verb == "stop" || verb == "restart") {
+	action := strings.TrimSpace(req.ActionID)
+	if isStopOutputAction(req) || action == "thread_compact" ||
+		action == "session_control" && (verb == "stop" || verb == "restart" || verb == "unbind") {
 		return old == current
 	}
 	// Starting or finishing a turn does not by itself invalidate other choices.

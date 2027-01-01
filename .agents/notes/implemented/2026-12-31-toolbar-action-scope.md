@@ -6,7 +6,7 @@ A chat can point at a different workspace or running event while a menu or confi
 
 ## Decision
 
-Flutter echoes both the toolbar and item IDs captured by the control. The server appends an opaque binding fingerprint and, during a run, a separate event fingerprint. Neither conveys authorization. Resolve membership and the target agent on every request, compare the binding, and compare the run for stop and restart. Other options still undergo current-item validation. Push a fresh snapshot on mismatch. A typed /stop intentionally targets the current task.
+Flutter echoes both the toolbar and item IDs captured by the control. The server appends an opaque binding fingerprint and, during a run, a separate event fingerprint. Neither conveys authorization. Resolve membership and the target agent on every request, compare the binding, and compare the run for stop, restart, unbind and compact. Disable unbind and compact while a turn is active. Recheck a compact confirmation against the latest visible toolbar before sending. Other options still undergo current-item validation. Push a fresh snapshot on mismatch. A typed /stop intentionally targets the current task.
 
 For local workspace changes, send the resolved cwd, native ID and CLI generation inside toolbar_binding to the owning connector. Compare the pending scope again before applying selection receipts. Keep the existing separate versioned quota and import checks. Terminal unbind cards retire the row under the same lock used by action results. An empty path on a stopped worker is required. A worker stopped with a workspace remains bound.
 
