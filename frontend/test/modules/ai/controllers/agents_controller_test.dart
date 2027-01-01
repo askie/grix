@@ -177,6 +177,8 @@ void main() {
           'dim': 'DimAgent',
           'omp': 'Oh-My-Pi',
           'codebuddy': 'CodeBuddy Code',
+          'kilo': 'Kilo Code',
+          'droid': 'Factory Droid',
         }.entries) {
           final agent = AgentModel(
             id: '1',

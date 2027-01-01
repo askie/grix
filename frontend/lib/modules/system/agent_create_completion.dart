@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import '../../app/routes/app_routes.dart';
 import '../../data/providers/gateway_service.dart';
 import '../../data/providers/session_service.dart';
 import '../../shared/utils/toast_util.dart';
@@ -154,4 +155,44 @@ Future<bool> offerBindingRetry(
         ),
       ) ??
       false;
+}
+
+Future<void> openClawSetupGuide() async {
+  await Get.toNamed(
+    AppRoutes.agentQuickSetup,
+    arguments: {'guide_type': 'openclaw'},
+  );
+}
+
+Future<String?> promptZeroClawAlias(BuildContext context) async {
+  final value = ''.obs;
+  return showAppDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('ZeroClaw · agentAlias'),
+      content: TextField(
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: 'grix_zeroclaw',
+          helperText: 'system_zeroclaw_alias'.tr,
+          helperMaxLines: 4,
+        ),
+        onChanged: (text) => value.value = text.trim(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text('common_cancel'.tr),
+        ),
+        Obx(
+          () => FilledButton(
+            onPressed: RegExp(r'^[a-z0-9]+(_[a-z0-9]+)?$').hasMatch(value.value)
+                ? () => Navigator.pop(ctx, value.value)
+                : null,
+            child: Text('common_confirm'.tr),
+          ),
+        ),
+      ],
+    ),
+  );
 }

@@ -397,3 +397,27 @@ func TestSystemSkillReadonly(t *testing.T) {
 		t.Fatalf("system skill should be readonly on delete")
 	}
 }
+
+func TestSkillNamesPortableAcrossClients(t *testing.T) {
+	defer setupUserSkillTest(t)()
+	for _, name := range []string{"Review", "café"} {
+		if _, ec := CreateUserSkill(33, name, "body"); ec != nil {
+			t.Fatal(ec)
+		}
+	}
+	for _, name := range []string{"review", "cafe\u0301", "constructor"} {
+		if _, ec := CreateUserSkill(33, name, "body"); ec == nil {
+			t.Fatal(name)
+		}
+	}
+	skill, ec := CreateUserSkill(33, "other", "body")
+	if ec != nil {
+		t.Fatal(ec)
+	}
+	if _, ec := UpdateUserSkill(33, skill.ID, "REVIEW", "body"); ec == nil {
+		t.Fatal("rename bypassed normalized name check")
+	}
+	if _, ec := CreateUserSkill(34, "review", "body"); ec != nil {
+		t.Fatal(ec)
+	}
+}

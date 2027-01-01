@@ -8,9 +8,10 @@ import 'package:grix/modules/chat/chat_view.dart';
 /// 删除技能后必须用连接器重扫快照重建列表，而不是只在本地抹掉一行：
 /// 否则「已启用」和「技能库」两个 Tab 会各说各话。
 class _DeleteFakeImService extends ImService {
-  _DeleteFakeImService({this.refreshError});
+  _DeleteFakeImService({this.refreshError, this.legacy = false});
 
   final Object? refreshError;
+  final bool legacy;
   final List<String> deleted = <String>[];
   int refreshCalls = 0;
 
@@ -19,7 +20,9 @@ class _DeleteFakeImService extends ImService {
     required String agentId,
     required String sessionId,
     required String name,
+    required String skillRevision,
   }) async {
+    expect(skillRevision, 'session-a');
     deleted.add(name);
   }
 
@@ -29,6 +32,25 @@ class _DeleteFakeImService extends ImService {
     required String sessionId,
   }) async {
     refreshCalls++;
+    if (refreshCalls == 1) {
+      return AgentToolbarModel.fromJson({
+        'agent_id': '42',
+        'session_id': 'session-1',
+        if (!legacy) 'skill_revision': 'session-a',
+        'skill_actions': ['skill_delete'],
+        'items': [
+          {
+            'item_id': 'skills',
+            'local_action': 'client:command_list',
+            'kind': 'button',
+            'commands': [
+              for (final name in ['doomed-skill', 'keep-skill'])
+                {'id': name, 'name': name, 'exec': name, 'source': 'global'},
+            ],
+          },
+        ],
+      });
+    }
     if (refreshError != null) throw refreshError!;
     return AgentToolbarModel.fromJson({
       'session_id': 'session-1',
@@ -129,43 +151,45 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  testWidgets(
-    'deleting a skill reloads the list from the connector',
-    (tester) async {
-      final imService = _DeleteFakeImService();
-      await openSheet(tester, imService);
-      expect(find.text('doomed-skill'), findsOneWidget);
+  testWidgets('a legacy refresh without a revision cannot authorize deletion', (
+    tester,
+  ) async {
+    await openSheet(tester, _DeleteFakeImService(legacy: true));
+    expect(find.text('doomed-skill'), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsNothing);
+  });
 
-      await confirmDelete(tester);
+  testWidgets('deleting a skill reloads the list from the connector', (
+    tester,
+  ) async {
+    final imService = _DeleteFakeImService();
+    await openSheet(tester, imService);
+    expect(find.text('doomed-skill'), findsOneWidget);
 
-      expect(imService.deleted, ['doomed-skill']);
-      expect(imService.refreshCalls, 1);
-      // 重扫快照里只剩 keep-skill，被删的那条从列表消失。
-      expect(find.text('doomed-skill'), findsNothing);
-      expect(find.text('keep-skill'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-    },
-    timeout: const Timeout(Duration(seconds: 60)),
-  );
+    await confirmDelete(tester);
 
-  testWidgets(
-    'refresh failure after delete does not report delete failure',
-    (tester) async {
-      final imService = _DeleteFakeImService(
-        refreshError: Exception('offline'),
-      );
-      await openSheet(tester, imService);
+    expect(imService.deleted, ['doomed-skill']);
+    expect(imService.refreshCalls, 2);
+    // 重扫快照里只剩 keep-skill，被删的那条从列表消失。
+    expect(find.text('doomed-skill'), findsNothing);
+    expect(find.text('keep-skill'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
-      await confirmDelete(tester);
+  testWidgets('refresh failure after delete does not report delete failure', (
+    tester,
+  ) async {
+    final imService = _DeleteFakeImService(refreshError: Exception('offline'));
+    await openSheet(tester, imService);
 
-      expect(imService.deleted, ['doomed-skill']);
-      expect(imService.refreshCalls, 1);
-      // 磁盘已删干净：刷新失败只提示刷新失败，并降级为本地移除该行。
-      expect(find.textContaining('chat_skill_delete_failed'), findsNothing);
-      expect(find.text('doomed-skill'), findsNothing);
-      expect(find.text('keep-skill'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-    },
-    timeout: const Timeout(Duration(seconds: 60)),
-  );
+    await confirmDelete(tester);
+
+    expect(imService.deleted, ['doomed-skill']);
+    expect(imService.refreshCalls, 2);
+    // 磁盘已删干净：刷新失败只提示刷新失败，并降级为本地移除该行。
+    expect(find.textContaining('chat_skill_delete_failed'), findsNothing);
+    expect(find.text('doomed-skill'), findsNothing);
+    expect(find.text('keep-skill'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  }, timeout: const Timeout(Duration(seconds: 60)));
 }

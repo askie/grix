@@ -670,3 +670,12 @@ func TestConnectorAdminManualRetryPromotesOnlyMatchingBinding(t *testing.T) {
 	require.Positive(t, ttl)
 	require.LessOrEqual(t, ttl, bindingTTL)
 }
+
+func TestSpecialClientRejectedBeforeProvisioning(t *testing.T) {
+	for _, client := range []string{"openclaw", "zeroclaw"} {
+		resp := runConnectorAdminCreateAgent(nil, 1, 2, map[string]any{"agent_name": "sample", "client_type": client})
+		if resp.ErrorCode == "" {
+			t.Fatalf("accepted generic creation: %s", client)
+		}
+	}
+}

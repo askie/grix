@@ -1204,9 +1204,10 @@ type AuditTurnResponse struct {
 // from the toolbar into the owner's skill library via the
 // target agent's connector.
 type AgentSkillUploadPayload struct {
-	AgentID   int64  `json:"agent_id,string"`
-	SessionID string `json:"session_id"`
-	Name      string `json:"name"`
+	SkillRevision string `json:"skill_revision,omitempty"`
+	AgentID       int64  `json:"agent_id,string"`
+	SessionID     string `json:"session_id"`
+	Name          string `json:"name"`
 }
 
 // AgentSkillUploadRespPayload is the server→client response.
@@ -1219,9 +1220,10 @@ type AgentSkillUploadRespPayload struct {
 // AgentSkillDeletePayload is the client→server request to delete a local skill
 // directory/file via the target agent's connector.
 type AgentSkillDeletePayload struct {
-	AgentID   int64  `json:"agent_id,string"`
-	SessionID string `json:"session_id"`
-	Name      string `json:"name"`
+	SkillRevision string `json:"skill_revision,omitempty"`
+	AgentID       int64  `json:"agent_id,string"`
+	SessionID     string `json:"session_id"`
+	Name          string `json:"name"`
 }
 
 // AgentSkillDeleteRespPayload is the server→client response.
@@ -1234,11 +1236,12 @@ type AgentSkillDeleteRespPayload struct {
 // the agent's local skill library (技能库启用，方案 v2) at a given scope, by
 // linking it into the target agent connector's active skill directory.
 type AgentSkillEnablePayload struct {
-	AgentID   int64  `json:"agent_id,string"`
-	SessionID string `json:"session_id"`
-	Name      string `json:"name"`
-	Scope     string `json:"scope"`           // global | project
-	Force     string `json:"force,omitempty"` // optional: replace_link | replace_with_link，用于覆盖冲突项
+	SkillRevision string `json:"skill_revision,omitempty"`
+	AgentID       int64  `json:"agent_id,string"`
+	SessionID     string `json:"session_id"`
+	Name          string `json:"name"`
+	Scope         string `json:"scope"`           // global | project
+	Force         string `json:"force,omitempty"` // optional: replace_link | replace_with_link，用于覆盖冲突项
 }
 
 // AgentSkillEnableRespPayload is the server→client response.
@@ -1254,10 +1257,11 @@ type AgentSkillEnableRespPayload struct {
 // AgentSkillDisablePayload is the client→server request to disable a
 // previously-enabled library skill at a given scope.
 type AgentSkillDisablePayload struct {
-	AgentID   int64  `json:"agent_id,string"`
-	SessionID string `json:"session_id"`
-	Name      string `json:"name"`
-	Scope     string `json:"scope"` // global | project
+	SkillRevision string `json:"skill_revision,omitempty"`
+	AgentID       int64  `json:"agent_id,string"`
+	SessionID     string `json:"session_id"`
+	Name          string `json:"name"`
+	Scope         string `json:"scope"` // global | project
 }
 
 // AgentSkillDisableRespPayload is the server→client response.
@@ -1282,8 +1286,10 @@ type AgentSkillRefreshPayload struct {
 // 成功时 Snapshot 为刷新后的完整工具栏快照（含 commands 与 library_skills），
 // 语义与 agent_toolbar_get_resp.snapshot 完全一致。
 type AgentSkillRefreshRespPayload struct {
-	Error    string                      `json:"error,omitempty"`
-	Snapshot AgentToolbarSnapshotPayload `json:"snapshot"`
+	SkillRevision string                      `json:"skill_revision,omitempty"`
+	SkillActions  []string                    `json:"skill_actions,omitempty"`
+	Error         string                      `json:"error,omitempty"`
+	Snapshot      AgentToolbarSnapshotPayload `json:"snapshot"`
 }
 
 // AgentFileListPayload is the client→server file list request.

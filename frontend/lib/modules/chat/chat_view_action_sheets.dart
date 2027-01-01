@@ -769,6 +769,12 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     widget.librarySkills,
   );
   late Map<String, ToggleItemModel> _skillToggles;
+  String _skillRevision = '';
+  Set<String> _skillActions = const {};
+  int _scanGeneration = 0;
+  bool _canWriteSkill(String action) =>
+      _skillRevision.isNotEmpty && _skillActions.contains(action);
+
   late int _skillToolbarRevision;
   late final int _initialSkillToolbarRevision;
   late bool _sessionSkillTogglesEnabled;
@@ -789,6 +795,13 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     _initialSkillToolbarRevision = _skillToolbarRevision;
     _sessionSkillTogglesEnabled = widget.toolbarItem?.showToggles == true;
     _initCustomCommandPermission();
+    if (widget.showSkillLibrary && _canUseLibraryActions) {
+      if (!_showSkillToggles) _orderedCommands = [];
+      _librarySkills = [];
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshSkillView();
+      });
+    }
   }
 
   bool get _isSlashCommandsPanel =>
@@ -961,6 +974,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     return widget.agentId != null &&
         widget.sessionId != null &&
         widget.imService != null &&
+        _canWriteSkill('skill_upload') &&
         cmd.canUpload &&
         !_justUploaded.contains(chatSkillUsageKey(cmd));
   }
@@ -970,6 +984,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
         widget.agentId != null &&
         widget.sessionId != null &&
         widget.imService != null &&
+        _canWriteSkill('skill_delete') &&
         cmd.canDelete;
   }
 
@@ -987,6 +1002,8 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   }
 
   Future<void> _handleDelete(CommandItemModel cmd) async {
+    if (!_canWriteSkill('skill_delete')) return;
+    final revision = _skillRevision;
     final confirmed = await showAppConfirmDialog(
       context: context,
       title: 'chat_skill_delete_title'.trParams({'name': cmd.name}),
@@ -1002,6 +1019,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     setState(() => _deleting.add(key));
     try {
       await widget.imService!.requestSkillDelete(
+        skillRevision: revision,
         agentId: widget.agentId!,
         sessionId: widget.sessionId!,
         name: cmd.name,
@@ -1039,20 +1057,44 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   /// 删除成功与下拉刷新共用，保证列表始终与磁盘真实技能集一致。
   Future<void> _reloadFromConnector() async {
     if (!_canUseLibraryActions) return;
+    final generation = ++_scanGeneration;
+    setState(() => _skillRevision = '');
     final toolbar = await widget.imService!.requestSkillRefresh(
       agentId: widget.agentId!,
       sessionId: widget.sessionId!,
     );
-    if (!mounted) return;
+    if (!mounted || generation != _scanGeneration) return;
+    if (toolbar.sessionId != widget.sessionId ||
+        toolbar.agentId != widget.agentId) {
+      throw StateError('Skill workspace changed');
+    }
     setState(() {
+      _skillRevision = toolbar.skillRevision;
+      _skillActions = toolbar.skillActions;
       _librarySkills = List<LibrarySkillModel>.from(toolbar.librarySkills);
+      if (_showSkillToggles) return;
       _orderedCommands = _buildOrderedCommands(
         toolbar.commandListCommands(preferredItemId: widget.commandListItemId),
       );
     });
   }
 
+  Future<void> _refreshSkillView() async {
+    try {
+      await _reloadFromConnector();
+    } catch (e) {
+      if (mounted) {
+        CustomToast.show(
+          'chat_skill_refresh_failed'.trParams({'error': userFacingError(e)}),
+          isError: true,
+        );
+      }
+    }
+  }
+
   Future<void> _handleUpload(CommandItemModel cmd) async {
+    if (!_canWriteSkill('skill_upload')) return;
+    final revision = _skillRevision;
     final key = chatSkillUsageKey(cmd);
     if (cmd.syncState == SkillSyncState.modified) {
       final confirmed = await showAppConfirmDialog(
@@ -1068,6 +1110,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     setState(() => _uploading.add(key));
     try {
       await widget.imService!.requestSkillUpload(
+        skillRevision: revision,
         agentId: widget.agentId!,
         sessionId: widget.sessionId!,
         name: cmd.name,
@@ -1077,8 +1120,10 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
       setState(() {
         _uploading.remove(key);
         _justUploaded.add(key);
-        _orderedCommands = _buildOrderedCommands();
+        _orderedCommands = _buildOrderedCommands(_orderedCommands);
       });
+      await _refreshSkillView();
+      if (!mounted) return;
       CustomToast.show(
         'chat_skill_upload_success'.trParams({'name': cmd.name}),
         isError: false,
@@ -1203,19 +1248,22 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   }
 
   Widget _buildAddCustomCommandTile(ThemeData theme) {
-    return Material(type: MaterialType.transparency, child: ListTile(
-      key: const Key('chat_slash_command_add_entry'),
-      leading: Icon(Icons.add, size: 20, color: theme.colorScheme.primary),
-      title: Text(
-        'chat_slash_command_add_entry'.tr,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-          color: theme.colorScheme.primary,
+    return Material(
+      type: MaterialType.transparency,
+      child: ListTile(
+        key: const Key('chat_slash_command_add_entry'),
+        leading: Icon(Icons.add, size: 20, color: theme.colorScheme.primary),
+        title: Text(
+          'chat_slash_command_add_entry'.tr,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: theme.colorScheme.primary,
+          ),
         ),
+        onTap: _handleAddCustomCommand,
       ),
-      onTap: _handleAddCustomCommand,
-    ));
+    );
   }
 
   /// 新增自定义命令：弹窗填名称与说明 -> POST -> 本地补一行并重拉工具栏快照。
@@ -1241,7 +1289,10 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     );
     if (!mounted) return;
     if (!result.ok) {
-      CustomToast.show(_customCommandErrorText(result.code, result.message), isError: true);
+      CustomToast.show(
+        _customCommandErrorText(result.code, result.message),
+        isError: true,
+      );
       return;
     }
     setState(() {
@@ -1282,7 +1333,10 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     if (!mounted) return;
     if (!listed.ok) {
       setState(() => _customCommandBusy.remove(cmd.name));
-      CustomToast.show(_customCommandErrorText(listed.code, listed.message), isError: true);
+      CustomToast.show(
+        _customCommandErrorText(listed.code, listed.message),
+        isError: true,
+      );
       return;
     }
     AgentSlashCommandEntry? target;
@@ -1307,7 +1361,10 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     if (!mounted) return;
     setState(() => _customCommandBusy.remove(cmd.name));
     if (!result.ok) {
-      CustomToast.show(_customCommandErrorText(result.code, result.message), isError: true);
+      CustomToast.show(
+        _customCommandErrorText(result.code, result.message),
+        isError: true,
+      );
       return;
     }
     setState(() {
@@ -1389,7 +1446,7 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
           item: item,
           event: 'refresh',
         );
-        return;
+        if (!mounted) return;
       }
       await _reloadFromConnector();
     } catch (e) {
@@ -1455,23 +1512,6 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     }
   }
 
-  LibrarySkillModel _copyLibrarySkill(
-    LibrarySkillModel s, {
-    LibrarySkillScopeState? globalScope,
-    LibrarySkillScopeState? projectScope,
-  }) {
-    return LibrarySkillModel(
-      name: s.name,
-      description: s.description,
-      digest: s.digest,
-      dir: s.dir,
-      ownerId: s.ownerId,
-      system: s.system,
-      globalScope: globalScope ?? s.globalScope,
-      projectScope: projectScope ?? s.projectScope,
-    );
-  }
-
   void _insertLibrarySkillCommand(String name) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
@@ -1482,12 +1522,18 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   /// mode=none（无原生 skills 主根）：不发 enable，只插使用说明模板。
   void _handleLibraryInsertGuide(LibrarySkillModel skill) {
     if (skill.isSystem) return;
-    final dirHint = skill.dir.isNotEmpty
-        ? '~/.grix/skills/${skill.dir}'
-        : '~/.grix/skills/${skill.name}';
     final buffer = StringBuffer()
-      ..writeln('chat_skill_library_guide_line1'.trParams({'name': skill.name}))
-      ..writeln('chat_skill_library_guide_line2'.trParams({'path': dirHint}));
+      ..writeln(
+        'chat_skill_library_guide_line1'.trParams({'name': skill.name}),
+      );
+    if (RegExp(r'^[1-9][0-9]*$').hasMatch(skill.ownerId) &&
+        skill.dir.isNotEmpty &&
+        _skillRevision.isNotEmpty) {
+      final path =
+          r'$GRIX_CONNECTOR_HOME'
+          '/skills/.owners/${skill.ownerId}/${skill.dir}';
+      buffer.writeln('chat_skill_library_guide_line2'.trParams({'path': path}));
+    }
     if (skill.description.isNotEmpty) {
       buffer.writeln(
         'chat_skill_library_guide_line3'.trParams({
@@ -1504,6 +1550,8 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
   }
 
   Future<void> _handleLibraryEnable(LibrarySkillModel skill) async {
+    if (!_canWriteSkill('skill_enable')) return;
+    final revision = _skillRevision;
     if (skill.isSystem) return;
     if (skill.enableUnsupported) {
       _handleLibraryInsertGuide(skill);
@@ -1518,35 +1566,47 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Material(type: MaterialType.transparency, child: ListTile(
-              title: Text('chat_skill_library_enable_global'.tr),
-              subtitle: Text(_scopeLabel(skill.globalScope)),
-              enabled:
-                  skill.canEnableGlobal ||
-                  skill.globalScope == LibrarySkillScopeState.unmanaged ||
-                  skill.globalScope == LibrarySkillScopeState.broken,
-              onTap: () => Navigator.pop(ctx, 'global'),
-            )),
-            Material(type: MaterialType.transparency, child: ListTile(
-              title: Text('chat_skill_library_enable_project'.tr),
-              subtitle: Text(
-                projectAvailable
-                    ? _scopeLabel(skill.projectScope)
-                    : 'chat_skill_library_project_disabled'.tr,
+            Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                title: Text('chat_skill_library_enable_global'.tr),
+                subtitle: Text(_scopeLabel(skill.globalScope)),
+                enabled:
+                    skill.canEnableGlobal ||
+                    skill.globalScope == LibrarySkillScopeState.unmanaged ||
+                    skill.globalScope == LibrarySkillScopeState.broken,
+                onTap: () => Navigator.pop(ctx, 'global'),
               ),
-              enabled:
-                  projectAvailable &&
-                  (skill.canEnableProject ||
-                      skill.projectScope == LibrarySkillScopeState.unmanaged ||
-                      skill.projectScope == LibrarySkillScopeState.broken),
-              onTap: () => Navigator.pop(ctx, 'project'),
-            )),
+            ),
+            Material(
+              type: MaterialType.transparency,
+              child: ListTile(
+                title: Text('chat_skill_library_enable_project'.tr),
+                subtitle: Text(
+                  projectAvailable
+                      ? (widget.toolbar?.toolbarId.startsWith(
+                                  'agent-toolbar:hermes:',
+                                ) ==
+                                true
+                            ? 'chat_skill_hermes_trust'.tr
+                            : _scopeLabel(skill.projectScope))
+                      : 'chat_skill_library_project_disabled'.tr,
+                ),
+                enabled:
+                    projectAvailable &&
+                    (skill.canEnableProject ||
+                        skill.projectScope ==
+                            LibrarySkillScopeState.unmanaged ||
+                        skill.projectScope == LibrarySkillScopeState.broken),
+                onTap: () => Navigator.pop(ctx, 'project'),
+              ),
+            ),
             const SizedBox(height: 8),
           ],
         ),
       ),
     );
-    if (choice == null || !mounted) return;
+    if (choice == null || !mounted || revision != _skillRevision) return;
 
     final current = choice == 'global' ? skill.globalScope : skill.projectScope;
     String? force;
@@ -1571,10 +1631,12 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
       force = 'replace_with_link';
     }
 
+    if (!mounted || revision != _skillRevision) return;
     final busyKey = '${skill.name}:$choice';
     setState(() => _libraryBusy.add(busyKey));
     try {
       await widget.imService!.requestSkillEnable(
+        skillRevision: revision,
         agentId: widget.agentId!,
         sessionId: widget.sessionId!,
         name: skill.name,
@@ -1582,24 +1644,9 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
         force: force,
       );
       if (!mounted) return;
-      setState(() {
-        _libraryBusy.remove(busyKey);
-        _librarySkills = _librarySkills
-            .map(
-              (s) => s.name != skill.name
-                  ? s
-                  : _copyLibrarySkill(
-                      s,
-                      globalScope: choice == 'global'
-                          ? LibrarySkillScopeState.link
-                          : null,
-                      projectScope: choice == 'project'
-                          ? LibrarySkillScopeState.link
-                          : null,
-                    ),
-            )
-            .toList();
-      });
+      setState(() => _libraryBusy.remove(busyKey));
+      await _refreshSkillView();
+      if (!mounted) return;
       _insertLibrarySkillCommand(skill.name);
       _recordSkillUsage(skill.name);
       if (!mounted) return;
@@ -1610,6 +1657,8 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     } catch (e) {
       if (!mounted) return;
       setState(() => _libraryBusy.remove(busyKey));
+      await _refreshSkillView();
+      if (!mounted) return;
       CustomToast.show(
         'chat_skill_library_enable_failed'.trParams({
           'error': userFacingError(e),
@@ -1623,35 +1672,23 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     LibrarySkillModel skill,
     String scope,
   ) async {
+    if (!_canWriteSkill('skill_disable')) return;
+    final revision = _skillRevision;
     if (!_canUseLibraryActions) return;
     final busyKey = '${skill.name}:disable:$scope';
     setState(() => _libraryBusy.add(busyKey));
     try {
       await widget.imService!.requestSkillDisable(
+        skillRevision: revision,
         agentId: widget.agentId!,
         sessionId: widget.sessionId!,
         name: skill.name,
         scope: scope,
       );
       if (!mounted) return;
-      setState(() {
-        _libraryBusy.remove(busyKey);
-        _librarySkills = _librarySkills
-            .map(
-              (s) => s.name != skill.name
-                  ? s
-                  : _copyLibrarySkill(
-                      s,
-                      globalScope: scope == 'global'
-                          ? LibrarySkillScopeState.none
-                          : null,
-                      projectScope: scope == 'project'
-                          ? LibrarySkillScopeState.none
-                          : null,
-                    ),
-            )
-            .toList();
-      });
+      setState(() => _libraryBusy.remove(busyKey));
+      await _refreshSkillView();
+      if (!mounted) return;
       CustomToast.show(
         'chat_skill_library_disable_success'.trParams({'name': skill.name}),
         isError: false,
@@ -1686,6 +1723,18 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
         ),
       );
     }
+    if (!skill.canEnableGlobal &&
+        !skill.canEnableProject &&
+        !skill.canDisableGlobal &&
+        !skill.canDisableProject &&
+        !skill.enableUnsupported) {
+      return Tooltip(
+        message: skill.globalScope == LibrarySkillScopeState.blocked
+            ? 'chat_skill_invalid_header'.tr
+            : _scopeLabel(skill.globalScope),
+        child: const Icon(Icons.info_outline, size: 18),
+      );
+    }
     if (skill.enableUnsupported) {
       return IconButton(
         icon: const Icon(Icons.notes, size: 18),
@@ -1697,12 +1746,14 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (skill.canDisableGlobal || skill.canDisableProject)
+        if (_canWriteSkill('skill_disable') &&
+            (skill.canDisableGlobal || skill.canDisableProject))
           IconButton(
             icon: const Icon(Icons.link_off, size: 18),
             tooltip: 'chat_skill_library_disable_tooltip'.tr,
             visualDensity: VisualDensity.compact,
             onPressed: () async {
+              final revision = _skillRevision;
               if (skill.canDisableGlobal && skill.canDisableProject) {
                 final picked = await showModalBottomSheet<String>(
                   context: context,
@@ -1710,19 +1761,29 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Material(type: MaterialType.transparency, child: ListTile(
-                          title: Text('chat_skill_library_disable_global'.tr),
-                          onTap: () => Navigator.pop(ctx, 'global'),
-                        )),
-                        Material(type: MaterialType.transparency, child: ListTile(
-                          title: Text('chat_skill_library_disable_project'.tr),
-                          onTap: () => Navigator.pop(ctx, 'project'),
-                        )),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: ListTile(
+                            title: Text('chat_skill_library_disable_global'.tr),
+                            onTap: () => Navigator.pop(ctx, 'global'),
+                          ),
+                        ),
+                        Material(
+                          type: MaterialType.transparency,
+                          child: ListTile(
+                            title: Text(
+                              'chat_skill_library_disable_project'.tr,
+                            ),
+                            onTap: () => Navigator.pop(ctx, 'project'),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 );
-                if (picked == null) return;
+                if (picked == null || !mounted || revision != _skillRevision) {
+                  return;
+                }
                 await _handleLibraryDisable(skill, picked);
               } else {
                 final scope = skill.canDisableGlobal ? 'global' : 'project';
@@ -1730,12 +1791,14 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
               }
             },
           ),
-        IconButton(
-          icon: const Icon(Icons.link, size: 18),
-          tooltip: 'chat_skill_library_enable_tooltip'.tr,
-          visualDensity: VisualDensity.compact,
-          onPressed: () => _handleLibraryEnable(skill),
-        ),
+        if (_canWriteSkill('skill_enable') &&
+            (skill.canEnableGlobal || skill.canEnableProject))
+          IconButton(
+            icon: const Icon(Icons.link, size: 18),
+            tooltip: 'chat_skill_library_enable_tooltip'.tr,
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _handleLibraryEnable(skill),
+          ),
       ],
     );
   }
@@ -1848,21 +1911,24 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
                   return _buildAddCustomCommandTile(theme);
                 }
                 final cmd = row as CommandItemModel;
-                return Material(type: MaterialType.transparency, child: ListTile(
-                  title: Text(
-                    cmd.name,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: theme.colorScheme.onSurface,
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    title: Text(
+                      cmd.name,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: theme.colorScheme.onSurface,
+                      ),
                     ),
+                    subtitle: _buildCommandSubtitle(theme, cmd),
+                    trailing: _buildCommandTrailing(theme, cmd),
+                    onTap: _skillToggles[cmd.id]?.enabled == false
+                        ? null
+                        : () => widget.onSelected(cmd),
                   ),
-                  subtitle: _buildCommandSubtitle(theme, cmd),
-                  trailing: _buildCommandTrailing(theme, cmd),
-                  onTap: _skillToggles[cmd.id]?.enabled == false
-                      ? null
-                      : () => widget.onSelected(cmd),
-                ));
+                );
               },
             ),
     );
@@ -1983,33 +2049,39 @@ class _ChatCommandListSheetState extends State<_ChatCommandListSheet>
               itemCount: library.length,
               itemBuilder: (context, index) {
                 final skill = library[index];
-                return Material(type: MaterialType.transparency, child: ListTile(
-                  title: Text(
-                    skill.name,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: theme.colorScheme.onSurface,
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    title: Text(
+                      skill.name,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: theme.colorScheme.onSurface,
+                      ),
                     ),
-                  ),
-                  subtitle: skill.description.isNotEmpty
-                      ? Text(
-                          skill.description,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: theme.colorScheme.onSurface.withValues(
-                              alpha: 0.55,
+                    subtitle: skill.description.isNotEmpty
+                        ? Text(
+                            skill.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: 0.55,
+                              ),
                             ),
-                          ),
-                        )
-                      : null,
-                  trailing: _buildLibraryTrailing(theme, skill),
-                  onTap: skill.isSystem
-                      ? null
-                      : () => _handleLibraryEnable(skill),
-                ));
+                          )
+                        : null,
+                    trailing: _buildLibraryTrailing(theme, skill),
+                    onTap:
+                        skill.isSystem ||
+                            !_canWriteSkill('skill_enable') ||
+                            !(skill.canEnableGlobal || skill.canEnableProject)
+                        ? null
+                        : () => _handleLibraryEnable(skill),
+                  ),
+                );
               },
             ),
     );

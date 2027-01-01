@@ -175,6 +175,12 @@ func sharedToUserActive(userID int64) (bool, error) {
 	return u.Status == model.UserStatusActive, nil
 }
 
+// CanManageAgentSkills excludes shared connections, including legacy connectors.
+func CanManageAgentSkills(userID, agentID int64) bool {
+	_, ec := loadOwnedActiveAgent(userID, agentID)
+	return ec == nil
+}
+
 // loadOwnedActiveAgent 校验 agentID 属于 ownerID 且有效，返回 agent。
 func loadOwnedActiveAgent(ownerID, agentID int64) (*model.Agent, *errcode.ErrCode) {
 	var agent model.Agent

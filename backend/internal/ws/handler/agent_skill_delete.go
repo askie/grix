@@ -34,7 +34,7 @@ func HandleAgentSkillDelete(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 		return
 	}
 
-	if ok, err := apiservice.CanUseAgent(userID, payload.AgentID); err != nil || !ok {
+	if !apiservice.CanManageAgentSkills(userID, payload.AgentID) {
 		conn.SendPayload(protocol.CmdAgentSkillDeleteResp, pkt.Seq, protocol.AgentSkillDeleteRespPayload{
 			Error: "forbidden",
 		})
@@ -55,7 +55,7 @@ func HandleAgentSkillDelete(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 	sessionID := payload.SessionID
 
 	go func() {
-		err := mgr.SendSkillDeleteActionAndWait(agentID, userID, sessionID, name, actorID)
+		err := mgr.SendSkillDeleteActionAndWait(agentID, userID, sessionID, name, actorID, payload.SkillRevision)
 		resp := protocol.AgentSkillDeleteRespPayload{Name: name}
 		if err != nil {
 			resp.Error = err.Error()

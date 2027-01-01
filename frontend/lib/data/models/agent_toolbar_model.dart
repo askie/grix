@@ -498,6 +498,8 @@ class AgentToolbarModel {
     required this.updatedAt,
     required this.items,
     this.librarySkills = const <LibrarySkillModel>[],
+    this.skillRevision = '',
+    this.skillActions = const <String>{},
     this.auditEnabled,
   });
 
@@ -514,6 +516,8 @@ class AgentToolbarModel {
 
   /// 技能库全集 + 各作用域启用状态（方案 v2，不受 visible 影响）。
   final List<LibrarySkillModel> librarySkills;
+  final String skillRevision;
+  final Set<String> skillActions;
 
   /// 对话审计开关的服务端状态。null 表示后端不接管该场景（Feature Gate 未开 /
   /// 访客会话），非 null 时以服务端为准；前端不做本地持久化。
@@ -579,6 +583,10 @@ class AgentToolbarModel {
               )
               .toList() ??
           const <AgentToolbarItemModel>[],
+      skillRevision: json['skill_revision']?.toString() ?? '',
+      skillActions:
+          (json['skill_actions'] as List?)?.whereType<String>().toSet() ??
+          const {},
       librarySkills:
           (rawLibrary as List?)
               ?.whereType<Map>()

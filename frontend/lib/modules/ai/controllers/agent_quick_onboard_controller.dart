@@ -158,8 +158,15 @@ class AgentQuickOnboardController extends GetxController {
       if (catalog == null) {
         return;
       }
-      installGuides.assignAll(catalog.list);
-      _defaultGuideType = _normalizeType(catalog.defaultType);
+      final args = Get.arguments;
+      final plugin = args is Map && args['guide_type'] == 'openclaw';
+      final guides = plugin
+          ? catalog.list.where((g) => _normalizeType(g.type) == 'openclaw')
+          : catalog.list;
+      installGuides.assignAll(guides);
+      _defaultGuideType = plugin
+          ? 'openclaw'
+          : _normalizeType(catalog.defaultType);
     } finally {
       isLoadingGuides.value = false;
     }
@@ -224,7 +231,8 @@ class AgentQuickOnboardController extends GetxController {
     if (_switching.value) return;
     final requiresConfirmation =
         systemAgentClientTypeMeta(type)?.requiresOptIn == true ||
-        systemAgentClientTypeMeta(current.agentClientType)?.requiresOptIn == true;
+        systemAgentClientTypeMeta(current.agentClientType)?.requiresOptIn ==
+            true;
 
     final updates = <String, dynamic>{'agent_client_type': type};
     final autoNamed =

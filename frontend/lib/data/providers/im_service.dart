@@ -1635,12 +1635,14 @@ class ImService extends GetxService {
     required String agentId,
     required String sessionId,
     required String name,
+    required String skillRevision,
   }) async {
     final completer = Completer<void>();
     final seq = _sendAgentSkillUploadPacket(
       agentId: agentId,
       sessionId: sessionId,
       name: name,
+      skillRevision: skillRevision,
     );
     if (seq == 0) {
       completer.completeError(Exception('im_skill_upload_send_failed'.tr));
@@ -1660,12 +1662,14 @@ class ImService extends GetxService {
     required String agentId,
     required String sessionId,
     required String name,
+    required String skillRevision,
   }) async {
     final completer = Completer<void>();
     final seq = _sendAgentSkillDeletePacket(
       agentId: agentId,
       sessionId: sessionId,
       name: name,
+      skillRevision: skillRevision,
     );
     if (seq == 0) {
       completer.completeError(Exception('im_skill_delete_send_failed'.tr));
@@ -1685,6 +1689,7 @@ class ImService extends GetxService {
     required String agentId,
     required String sessionId,
     required String name,
+    required String skillRevision,
     required String scope,
     String? force,
   }) {
@@ -1694,6 +1699,7 @@ class ImService extends GetxService {
         agentId: agentId,
         sessionId: sessionId,
         name: name,
+        skillRevision: skillRevision,
         scope: scope,
         force: force,
       ),
@@ -1707,6 +1713,7 @@ class ImService extends GetxService {
     required String agentId,
     required String sessionId,
     required String name,
+    required String skillRevision,
     required String scope,
   }) {
     return _awaitSkillLibraryAction(
@@ -1715,6 +1722,7 @@ class ImService extends GetxService {
         agentId: agentId,
         sessionId: sessionId,
         name: name,
+        skillRevision: skillRevision,
         scope: scope,
       ),
       sendFailedMessage: 'im_skill_disable_send_failed'.tr,

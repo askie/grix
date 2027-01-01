@@ -34,8 +34,8 @@ func HandleAgentSkillUpload(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 		return
 	}
 
-	// 授权：请求者必须是 agent 主人或有效被共享者，否则拒绝（agent 共享多连接物理隔离）。
-	if ok, err := apiservice.CanUseAgent(userID, payload.AgentID); err != nil || !ok {
+	// 技能写操作仅允许主连接。
+	if !apiservice.CanManageAgentSkills(userID, payload.AgentID) {
 		conn.SendPayload(protocol.CmdAgentSkillUploadResp, pkt.Seq, protocol.AgentSkillUploadRespPayload{
 			Error: "forbidden",
 		})
@@ -58,7 +58,7 @@ func HandleAgentSkillUpload(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 	// SendSkillUploadActionAndWait blocks up to 15s waiting for the connector's reply;
 	// run off the read pump like the file_list command does.
 	go func() {
-		err := mgr.SendSkillUploadActionAndWait(agentID, userID, sessionID, name, actorID)
+		err := mgr.SendSkillUploadActionAndWait(agentID, userID, sessionID, name, actorID, payload.SkillRevision)
 		resp := protocol.AgentSkillUploadRespPayload{Name: name}
 		if err != nil {
 			resp.Error = err.Error()

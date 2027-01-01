@@ -532,7 +532,12 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
                         );
                       },
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text('system_add_new'.tr),
+                label: Text(
+                  (meta.clientType == 'openclaw'
+                          ? 'system_openclaw_setup'
+                          : 'system_add_new')
+                      .tr,
+                ),
               );
             }),
           ],
@@ -740,16 +745,28 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
   }
 
   Future<void> _showAddAgentForTypeDialog(AgentClientTypeMeta meta) async {
+    if (meta.clientType == 'openclaw') {
+      await openClawSetupGuide();
+      return;
+    }
+    final alias = meta.clientType == 'zeroclaw'
+        ? await promptZeroClawAlias(context)
+        : null;
+    if (!mounted || (meta.clientType == 'zeroclaw' && alias == null)) return;
     final name = await promptNewAgentName(
       context: context,
       typeLabel: meta.label,
       initialName: _defaultAgentName(meta.clientType),
     );
     if (name == null || name.isEmpty || _creating || !mounted) return;
-    await _createAgentFlow(name, meta.clientType);
+    await _createAgentFlow(name, meta.clientType, alias);
   }
 
-  Future<void> _createAgentFlow(String name, String clientType) async {
+  Future<void> _createAgentFlow(
+    String name,
+    String clientType,
+    String? alias,
+  ) async {
     setState(() => _creating = true);
 
     try {
@@ -780,8 +797,10 @@ class _AgentClientToolbarViewState extends State<AgentClientToolbarView> {
           'agent_id': agent.id,
           'api_key': agent.apiKey,
           'client_type': clientType,
+          if (alias != null) 'acp_new_session_params': {'agentAlias': alias},
         },
-        rollback: (id) async => sameOwner() && await agentService.deleteAgent(id),
+        rollback: (id) async =>
+            sameOwner() && await agentService.deleteAgent(id),
         offerRetry: (id) async {
           if (!current() ||
               !await offerBindingRetry(context, name, id) ||

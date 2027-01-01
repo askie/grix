@@ -12,6 +12,9 @@ import (
 	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 )
 
@@ -70,8 +73,12 @@ func notifySkillLibraryChanged(ownerID int64, name string, version int64) {
 
 // skillNameSafe 拒绝会污染文件路径的技能名。平台是技能扇出到 owner 所有机器的
 // 唯一入口，name 在各机器上会变成 grix/skills/<name> 目录名，必须在此堵死路径穿越
-//（connector 侧 SkillSyncer 另有净化，此处是纵深防御的第一道）。
+// （connector 侧 SkillSyncer 另有净化，此处是纵深防御的第一道）。
 func skillNameSafe(name string) bool {
+	switch name {
+	case "constructor", "toString", "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__proto__", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__":
+		return false
+	}
 	if strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
 		return false
 	}
@@ -170,16 +177,42 @@ func GetUserSkillByName(ownerID int64, name string) (*model.UserSkill, *errcode.
 	return &skill, nil
 }
 
+// Serialize the portable-name check with writes for this owner. The existing
+// exact-name unique index alone cannot prevent concurrent Review/review.
+func writeUserSkill(ownerID, exceptID int64, name string, write func(*gorm.DB) error) *errcode.ErrCode {
+	err := store.DB.Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", ownerID).Error; err != nil {
+				return err
+			}
+		}
+		var names []string
+		if err := tx.Model(&model.UserSkill{}).Where("owner_id = ? AND id <> ?", ownerID, exceptID).Pluck("name", &names).Error; err != nil {
+			return err
+		}
+		lower := cases.Lower(language.Und)
+		key := lower.String(norm.NFC.String(name))
+		for _, existing := range names {
+			if lower.String(norm.NFC.String(existing)) == key {
+				return gorm.ErrDuplicatedKey
+			}
+		}
+		return write(tx)
+	})
+	if isSkillDuplicateKeyErr(err) {
+		return &errcode.ErrSkillNameExists
+	}
+	if err != nil {
+		return &errcode.ErrInternal
+	}
+	return nil
+}
+
 // CreateUserSkill 新建本 owner 的技能；同名已存在报错。
 func CreateUserSkill(ownerID int64, name, content string) (*model.UserSkill, *errcode.ErrCode) {
 	name, content, ec := validateSkillInput(name, content)
 	if ec != nil {
 		return nil, ec
-	}
-	var count int64
-	store.DB.Model(&model.UserSkill{}).Where("owner_id = ? AND name = ?", ownerID, name).Count(&count)
-	if count > 0 {
-		return nil, &errcode.ErrSkillNameExists
 	}
 	skill := model.UserSkill{
 		ID:      snowflake.GenID(),
@@ -189,12 +222,10 @@ func CreateUserSkill(ownerID int64, name, content string) (*model.UserSkill, *er
 		Version: 1,
 		Digest:  skillDigest(content),
 	}
-	if err := store.DB.Create(&skill).Error; err != nil {
-		// check-then-insert 与并发插入间的竞态由唯一索引兜底，映射回同名冲突而非 500。
-		if isSkillDuplicateKeyErr(err) {
-			return nil, &errcode.ErrSkillNameExists
-		}
-		return nil, &errcode.ErrInternal
+	if ec := writeUserSkill(ownerID, 0, name, func(tx *gorm.DB) error {
+		return tx.Create(&skill).Error
+	}); ec != nil {
+		return nil, ec
 	}
 	notifySkillLibraryChanged(ownerID, skill.Name, skill.Version)
 	return &skill, nil
@@ -221,31 +252,17 @@ func UpdateUserSkill(ownerID, id int64, name, content string) (*model.UserSkill,
 	if name == skill.Name && skill.Digest == skillDigest(content) {
 		return &skill, nil
 	}
-	// 改名撞其它同名技能则拒绝。
-	if name != skill.Name {
-		var count int64
-		store.DB.Model(&model.UserSkill{}).
-			Where("owner_id = ? AND name = ? AND id <> ?", ownerID, name, id).Count(&count)
-		if count > 0 {
-			return nil, &errcode.ErrSkillNameExists
-		}
-	}
 	skill.Name = name
 	skill.Content = content
 	skill.Digest = skillDigest(content)
 	skill.Version++
-	if err := store.DB.Model(&model.UserSkill{}).Where("id = ?", id).
-		Updates(map[string]interface{}{
-			"name":    skill.Name,
-			"content": skill.Content,
-			"digest":  skill.Digest,
-			"version": skill.Version,
-		}).Error; err != nil {
-		// 改名的 check-then-update 竞态同样由唯一索引兜底。
-		if isSkillDuplicateKeyErr(err) {
-			return nil, &errcode.ErrSkillNameExists
-		}
-		return nil, &errcode.ErrInternal
+	if ec := writeUserSkill(ownerID, id, name, func(tx *gorm.DB) error {
+		return tx.Model(&model.UserSkill{}).Where("id = ? AND owner_id = ?", id, ownerID).
+			Updates(map[string]interface{}{
+				"name": skill.Name, "content": skill.Content, "digest": skill.Digest, "version": skill.Version,
+			}).Error
+	}); ec != nil {
+		return nil, ec
 	}
 	notifySkillLibraryChanged(ownerID, skill.Name, skill.Version)
 	return &skill, nil

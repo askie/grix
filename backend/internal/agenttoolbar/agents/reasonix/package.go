@@ -35,7 +35,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 		}, nil
 	}
 
-	canStop := in.Run.HasActiveRun && in.Run.CanStop
+	canStop := in.Run.HasActiveRun && (in.Run.CanStop || strings.TrimSpace(in.Run.State) == "stopping")
 
 	sessionDisabled := !in.Runtime.Online || !in.Runtime.HasLocalAction("session_control")
 	sessionTooltip := ""
@@ -99,6 +99,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 			ActionID: "stop_output",
 			Icon:     "stop",
 			Variant:  "danger",
+			Disabled: !in.Run.CanStop || strings.TrimSpace(in.Run.State) == "stopping",
 			Loading:  in.Run.HasActiveRun && strings.TrimSpace(in.Run.State) == "stopping",
 			Selected: in.Run.HasActiveRun && strings.TrimSpace(in.Run.State) == "stopping",
 		})

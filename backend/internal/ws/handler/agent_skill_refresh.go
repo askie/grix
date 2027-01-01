@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/askie/grix/backend/internal/agenttoolbar"
+	"github.com/askie/grix/backend/internal/agenttoolbar/agents/shared"
 	toolprotocol "github.com/askie/grix/backend/internal/agenttoolbar/protocol"
 	apiservice "github.com/askie/grix/backend/internal/api/service"
 	"github.com/askie/grix/backend/internal/pkg/logger"
@@ -38,7 +39,7 @@ func HandleAgentSkillRefresh(_ HubInterface, conn ConnInterface, pkt *protocol.P
 		return
 	}
 
-	// 授权：与 skill_enable/skill_disable 一致，请求者必须是 agent 主人或有效被共享者。
+	// 刷新允许有效共享账户，写操作只允许主人。
 	if ok, err := apiservice.CanUseAgent(userID, payload.AgentID); err != nil || !ok {
 		conn.SendPayload(protocol.CmdAgentSkillRefreshResp, pkt.Seq, protocol.AgentSkillRefreshRespPayload{
 			Error: "forbidden",
@@ -63,7 +64,7 @@ func HandleAgentSkillRefresh(_ HubInterface, conn ConnInterface, pkt *protocol.P
 	// 一样移出读泵 goroutine 执行。
 	go func() {
 		resp := protocol.AgentSkillRefreshRespPayload{}
-		if err := mgr.SendSkillRefreshActionAndWait(agentID, userID, sessionID, actorID); err != nil {
+		if view, err := mgr.SendSkillRefreshActionAndWait(agentID, userID, sessionID, actorID); err != nil {
 			resp.Error = err.Error()
 		} else if svc := agenttoolbar.GetGlobal(); svc == nil {
 			resp.Error = "toolbar service unavailable"
@@ -75,6 +76,20 @@ func HandleAgentSkillRefresh(_ HubInterface, conn ConnInterface, pkt *protocol.P
 			} else if snapshot, err := svc.GetSnapshot(context.Background(), userID, sessionID, agentID); err != nil {
 				resp.Error = err.Error()
 			} else {
+				if view != nil {
+					// Preserve native session toggles and replace only the file-backed list.
+					snapshot.Items = append([]toolprotocol.Item(nil), snapshot.Items...)
+					for i, item := range snapshot.Items {
+						if item.ItemID == "skills" && !item.ShowToggles {
+							snapshot.Items[i].Commands = shared.BuildSkillsItem(view.Skills).Commands
+						}
+					}
+					snapshot.LibrarySkills = view.Library
+					resp.SkillRevision = view.Revision
+					if apiservice.CanManageAgentSkills(userID, agentID) {
+						resp.SkillActions = view.Actions
+					}
+				}
 				resp.Snapshot = agenttoolbar.ToWireSnapshot(snapshot)
 			}
 		}

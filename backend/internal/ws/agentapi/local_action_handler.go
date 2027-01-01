@@ -2808,7 +2808,7 @@ func (m *Manager) handleSkillUploadPendingResult(pending *pendingLocalAction, pa
 // 目标 agent 的 connector，同步等待结果。成功后平台已入库（UpsertUserSkillByName）并已
 // 广播 skill_sync，调用方不需要再自己刷新技能库。
 // 按发起者 ownerID 精确路由到对应连接（agent 共享多连接物理隔离）。
-func (m *Manager) SendSkillUploadActionAndWait(agentID, ownerID int64, sessionID, name, actorID string) error {
+func (m *Manager) SendSkillUploadActionAndWait(agentID, ownerID int64, sessionID, name, actorID, revision string) error {
 	if m == nil {
 		return ErrSkillUploadAgentOffline
 	}
@@ -2817,11 +2817,15 @@ func (m *Manager) SendSkillUploadActionAndWait(agentID, ownerID int64, sessionID
 		return errors.New("skill name is required")
 	}
 
+	if revision == "" {
+		return errors.New("Refresh skills with an updated app and connector first")
+	}
 	actionID := fmt.Sprintf("skill_upload:%d:%d", agentID, snowflake.GenID())
 	params := map[string]any{
-		"session_id": sessionID,
-		"name":       name,
-		"actor_id":   actorID,
+		"skill_revision": revision,
+		"session_id":     sessionID,
+		"name":           name,
+		"actor_id":       actorID,
 	}
 
 	ch := make(chan *skillUploadResponse, 1)
@@ -2909,7 +2913,7 @@ func (m *Manager) handleSkillDeletePendingResult(pending *pendingLocalAction, pa
 
 // SendSkillDeleteActionAndWait 把工具栏「删除」点击转成 skill_delete local_action 下发给
 // 目标 agent 的 connector，同步等待结果。成功后 connector 已删本地目录并推 skills update。
-func (m *Manager) SendSkillDeleteActionAndWait(agentID, ownerID int64, sessionID, name, actorID string) error {
+func (m *Manager) SendSkillDeleteActionAndWait(agentID, ownerID int64, sessionID, name, actorID, revision string) error {
 	if m == nil {
 		return ErrSkillDeleteAgentOffline
 	}
@@ -2918,11 +2922,15 @@ func (m *Manager) SendSkillDeleteActionAndWait(agentID, ownerID int64, sessionID
 		return errors.New("skill name is required")
 	}
 
+	if revision == "" {
+		return errors.New("Refresh skills with an updated app and connector first")
+	}
 	actionID := fmt.Sprintf("skill_delete:%d:%d", agentID, snowflake.GenID())
 	params := map[string]any{
-		"session_id": sessionID,
-		"name":       name,
-		"actor_id":   actorID,
+		"skill_revision": revision,
+		"session_id":     sessionID,
+		"name":           name,
+		"actor_id":       actorID,
 	}
 
 	ch := make(chan *skillDeleteResponse, 1)
@@ -2984,6 +2992,7 @@ func (m *Manager) SendSkillDeleteActionAndWait(agentID, ownerID int64, sessionID
 // enable_scopes 取值（如 "link"/"unmanaged"/"none"），ConflictKind 仅在失败且属于
 // 冲突场景时携带，供客户端据此渲染"覆盖为链接/替换为普通文件"等二次确认选项。
 type skillLibraryActionResponse struct {
+	Snapshot      *SessionSkillSnapshot
 	EnableState   string
 	Uninstallable bool
 	ConflictKind  string
@@ -3012,6 +3021,10 @@ func (m *Manager) handleSkillLibraryActionPendingResult(pending *pendingLocalAct
 	}
 	result := localActionResultObject(payload.Result)
 	status := strings.TrimSpace(payload.Status)
+	if pending.actionType == "skill_enable" && resultString(result, "hermes_trust") == "failed" {
+		pending.skillLibraryResultCh <- &skillLibraryActionResponse{Error: "Hermes project trust failed. Check config.yaml and retry."}
+		return
+	}
 	if status != "ok" {
 		errMsg := strings.TrimSpace(payload.ErrorMsg)
 		if errMsg == "" {
@@ -3026,7 +3039,12 @@ func (m *Manager) handleSkillLibraryActionPendingResult(pending *pendingLocalAct
 		}
 		return
 	}
+	var snapshot *SessionSkillSnapshot
+	if pending.actionType == "skill_refresh" {
+		snapshot = parseSessionSkillSnapshot(result, pending.sessionID)
+	}
 	pending.skillLibraryResultCh <- &skillLibraryActionResponse{
+		Snapshot:      snapshot,
 		EnableState:   resultString(result, "enable_state"),
 		Uninstallable: resultBool(result, "uninstallable"),
 	}
@@ -3037,7 +3055,7 @@ func (m *Manager) handleSkillLibraryActionPendingResult(pending *pendingLocalAct
 // "replace_with_link"（同内容真实目录改软链）或 "replace_link"（已链向别处时改链）。
 // conflict（内容不同）永不允许 force 覆盖。
 // 按发起者 ownerID 精确路由到对应连接（agent 共享多连接物理隔离）。
-func (m *Manager) SendSkillEnableActionAndWait(agentID, ownerID int64, sessionID, name, scope, actorID, force string) (*skillLibraryActionResponse, error) {
+func (m *Manager) SendSkillEnableActionAndWait(agentID, ownerID int64, sessionID, name, scope, actorID, force, revision string) (*skillLibraryActionResponse, error) {
 	if m == nil {
 		return nil, ErrSkillEnableAgentOffline
 	}
@@ -3050,12 +3068,16 @@ func (m *Manager) SendSkillEnableActionAndWait(agentID, ownerID int64, sessionID
 		return nil, errors.New("scope is required")
 	}
 
+	if revision == "" {
+		return nil, errors.New("Refresh skills with an updated app and connector first")
+	}
 	actionID := fmt.Sprintf("skill_enable:%d:%d", agentID, snowflake.GenID())
 	params := map[string]any{
-		"session_id": sessionID,
-		"name":       name,
-		"scope":      scope,
-		"actor_id":   actorID,
+		"skill_revision": revision,
+		"session_id":     sessionID,
+		"name":           name,
+		"scope":          scope,
+		"actor_id":       actorID,
 	}
 	if force = strings.TrimSpace(force); force != "" {
 		params["force"] = force
@@ -3117,7 +3139,7 @@ func (m *Manager) SendSkillEnableActionAndWait(agentID, ownerID int64, sessionID
 // SendSkillDisableActionAndWait 把工具栏"停用"点击转成 skill_disable local_action 下发给
 // 目标 agent 的 connector，同步等待结果。scope 为 "global" 或 "project"。
 // 按发起者 ownerID 精确路由到对应连接（agent 共享多连接物理隔离）。
-func (m *Manager) SendSkillDisableActionAndWait(agentID, ownerID int64, sessionID, name, scope, actorID string) (*skillLibraryActionResponse, error) {
+func (m *Manager) SendSkillDisableActionAndWait(agentID, ownerID int64, sessionID, name, scope, actorID, revision string) (*skillLibraryActionResponse, error) {
 	if m == nil {
 		return nil, ErrSkillDisableAgentOffline
 	}
@@ -3130,12 +3152,16 @@ func (m *Manager) SendSkillDisableActionAndWait(agentID, ownerID int64, sessionI
 		return nil, errors.New("scope is required")
 	}
 
+	if revision == "" {
+		return nil, errors.New("Refresh skills with an updated app and connector first")
+	}
 	actionID := fmt.Sprintf("skill_disable:%d:%d", agentID, snowflake.GenID())
 	params := map[string]any{
-		"session_id": sessionID,
-		"name":       name,
-		"scope":      scope,
-		"actor_id":   actorID,
+		"skill_revision": revision,
+		"session_id":     sessionID,
+		"name":           name,
+		"scope":          scope,
+		"actor_id":       actorID,
 	}
 
 	ch := make(chan *skillLibraryActionResponse, 1)
@@ -3196,9 +3222,9 @@ func (m *Manager) SendSkillDisableActionAndWait(agentID, ownerID int64, sessionI
 // skills + 技能库并先推 agent_skills_update 再回 local_action_result（同一连接保序），
 // 因此本调用返回成功时 redis runtime profile 已是最新，调用方可直接重建工具栏快照。
 // 按发起者 ownerID 精确路由到对应连接（agent 共享多连接物理隔离）。
-func (m *Manager) SendSkillRefreshActionAndWait(agentID, ownerID int64, sessionID, actorID string) error {
+func (m *Manager) SendSkillRefreshActionAndWait(agentID, ownerID int64, sessionID, actorID string) (*SessionSkillSnapshot, error) {
 	if m == nil {
-		return ErrSkillRefreshAgentOffline
+		return nil, ErrSkillRefreshAgentOffline
 	}
 
 	actionID := fmt.Sprintf("skill_refresh:%d:%d", agentID, snowflake.GenID())
@@ -3226,7 +3252,7 @@ func (m *Manager) SendSkillRefreshActionAndWait(agentID, ownerID int64, sessionI
 
 	dispatchedAt := time.Now()
 	if !m.sendLocalActionWithPendingForOwner(agentID, ownerID, action, pending) {
-		return ErrSkillRefreshNotSupported
+		return nil, ErrSkillRefreshNotSupported
 	}
 
 	timer := time.NewTimer(skillLibraryActionTimeout)
@@ -3240,7 +3266,7 @@ func (m *Manager) SendSkillRefreshActionAndWait(agentID, ownerID int64, sessionI
 		case resp = <-ch:
 		default:
 			m.deletePendingLocalAction(actionID)
-			return ErrSkillRefreshTimeout
+			return nil, ErrSkillRefreshTimeout
 		}
 	case <-timer.C:
 		m.deletePendingLocalAction(actionID)
@@ -3248,16 +3274,16 @@ func (m *Manager) SendSkillRefreshActionAndWait(agentID, ownerID int64, sessionI
 			"[skill-refresh] timeout action_id=%s agent_id=%d session_id=%s waited=%dms",
 			actionID, agentID, sessionID, time.Since(dispatchedAt).Milliseconds(),
 		)
-		return ErrSkillRefreshTimeout
+		return nil, ErrSkillRefreshTimeout
 	}
 
 	if resp == nil {
-		return errors.New("agent returned an empty response")
+		return nil, errors.New("agent returned an empty response")
 	}
 	if resp.Error != "" {
-		return errors.New(resp.Error)
+		return nil, errors.New(resp.Error)
 	}
-	return nil
+	return resp.Snapshot, nil
 }
 
 func (m *Manager) handleFileListPendingResult(pending *pendingLocalAction, payload protocol.LocalActionResultPayload) {

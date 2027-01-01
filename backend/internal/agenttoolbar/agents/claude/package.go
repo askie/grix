@@ -143,12 +143,34 @@ func (p *Package) Build(ctx context.Context, in core.BuildInput) (toolprotocol.S
 		items = append([]toolprotocol.Item{item}, items...)
 	}
 
+	if claudeSettingsBusy(in) {
+		for i, item := range items {
+			if isSetting(item.ActionID) {
+				items[i].Disabled = true
+				items[i].Tooltip = "Claude 正在运行，请完成后再切换"
+			}
+		}
+	}
 	return toolprotocol.Snapshot{
 		Visible: true,
 		Items:   items,
 	}, nil
 }
+func isSetting(action string) bool {
+	switch strings.TrimSpace(action) {
+	case "select_model", "select_mode", "select_reasoning_effort":
+		return true
+	}
+	return false
+}
+func claudeSettingsBusy(in core.BuildInput) bool {
+	return in.Run.HasActiveRun || strings.TrimSpace(in.Binding.WorkerStatus) == "busy"
+}
+
 func (p *Package) HandleAction(ctx context.Context, in core.ActionInput) (toolprotocol.ActionResult, error) {
+	if claudeSettingsBusy(in.BuildInput) && isSetting(in.Request.ActionID) {
+		return toolprotocol.ActionResult{Outcome: toolprotocol.ActionOutcomeRejected, Code: "agent_busy", Message: "Claude 正在运行，请完成后再切换"}, nil
+	}
 	switch strings.TrimSpace(in.Request.ActionID) {
 	case "stop_output":
 		return handleStopOutput(in)

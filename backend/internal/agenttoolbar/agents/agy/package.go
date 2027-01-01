@@ -28,7 +28,7 @@ func (p *Package) Match(ctx core.MatchContext) bool {
 func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Snapshot, error) {
 	items := []toolprotocol.Item{}
 
-	if in.Run.HasActiveRun && in.Run.CanStop {
+	if in.Run.HasActiveRun && (in.Run.CanStop || strings.TrimSpace(in.Run.State) == "stopping") {
 		stopping := strings.TrimSpace(in.Run.State) == "stopping"
 		items = append(items, toolprotocol.Item{
 			ItemID:   "stop_output",
@@ -37,6 +37,7 @@ func (p *Package) Build(_ context.Context, in core.BuildInput) (toolprotocol.Sna
 			ActionID: "stop_output",
 			Icon:     "stop",
 			Variant:  "danger",
+			Disabled: !in.Run.CanStop || strings.TrimSpace(in.Run.State) == "stopping",
 			Loading:  stopping,
 			Selected: stopping,
 		})

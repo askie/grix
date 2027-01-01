@@ -319,6 +319,8 @@ extension _ImServiceDownstream on ImService {
                 final snapshotMap = rawSnapshot is Map
                     ? Map<String, dynamic>.from(rawSnapshot)
                     : <String, dynamic>{};
+                snapshotMap['skill_revision'] = map['skill_revision'];
+                snapshotMap['skill_actions'] = map['skill_actions'];
                 completer.complete(AgentToolbarModel.fromJson(snapshotMap));
               } catch (e) {
                 completer.completeError(e);

@@ -198,6 +198,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
   }
 
   bool _needsManualInstall(ConnectorInstallableAgent item) =>
+      item.agentType != 'openclaw' &&
       !item.installed &&
       !item.canInstall(
         optIn: systemAgentClientTypeMeta(item.agentType)?.requiresOptIn == true,
@@ -206,6 +207,11 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
   /// 一行的完整流程：未装先装并轮询进度，装好后起名字，再让后端建 agent。
   Future<void> _installAndCreate(ConnectorInstallableAgent item) async {
     if (_busyType.isNotEmpty || _needsManualInstall(item)) return;
+    if (item.agentType == 'openclaw') {
+      Navigator.of(context).pop();
+      await openClawSetupGuide();
+      return;
+    }
     final gen = ++_generation;
 
     if (!item.installed) {
@@ -253,6 +259,18 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
         .length;
 
     if (!mounted || gen != _generation) return;
+    final alias = item.agentType == 'zeroclaw'
+        ? await promptZeroClawAlias(context)
+        : null;
+    if (!mounted || gen != _generation) return;
+    if (item.agentType == 'zeroclaw' && alias == null) {
+      setState(() {
+        _busyType = '';
+        _busyMessage = '';
+        _busyProgress = null;
+      });
+      return;
+    }
     final name = await promptNewAgentName(
       context: context,
       typeLabel: item.label,
@@ -284,6 +302,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
     try {
       created = await _client.createAgent(
         agentName: name,
+        agentAlias: alias,
         clientType: item.agentType,
         lookup: service.getAgent,
         isCurrent: current,
@@ -702,7 +721,9 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
                 ],
               )
             : Text(
-                item.installed
+                item.agentType == 'openclaw'
+                    ? 'system_openclaw_setup'.tr
+                    : item.installed
                     ? 'remote_install_installed'.tr
                     : manual
                     ? [

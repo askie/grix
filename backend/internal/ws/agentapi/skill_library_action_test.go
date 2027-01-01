@@ -115,10 +115,10 @@ func TestSendSkillEnableActionAndWait_RequiresNameAndScope(t *testing.T) {
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	if _, err := mgr.SendSkillEnableActionAndWait(1, 1, "sess-1", "", "global", "1", ""); err == nil {
+	if _, err := mgr.SendSkillEnableActionAndWait(1, 1, "sess-1", "", "global", "1", "", "revision"); err == nil {
 		t.Fatalf("expected error for empty name")
 	}
-	if _, err := mgr.SendSkillEnableActionAndWait(1, 1, "sess-1", "grix-log-locator", "", "1", ""); err == nil {
+	if _, err := mgr.SendSkillEnableActionAndWait(1, 1, "sess-1", "grix-log-locator", "", "1", "", "revision"); err == nil {
 		t.Fatalf("expected error for empty scope")
 	}
 }
@@ -127,7 +127,7 @@ func TestSendSkillEnableActionAndWait_NotSupportedWhenOffline(t *testing.T) {
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	_, err := mgr.SendSkillEnableActionAndWait(9701, 9701, "sess-1", "grix-log-locator", "global", "9701", "")
+	_, err := mgr.SendSkillEnableActionAndWait(9701, 9701, "sess-1", "grix-log-locator", "global", "9701", "", "revision")
 	if err != ErrSkillEnableNotSupported {
 		t.Fatalf("err=%v want=%v", err, ErrSkillEnableNotSupported)
 	}
@@ -137,10 +137,10 @@ func TestSendSkillDisableActionAndWait_RequiresNameAndScope(t *testing.T) {
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	if _, err := mgr.SendSkillDisableActionAndWait(1, 1, "sess-1", "", "global", "1"); err == nil {
+	if _, err := mgr.SendSkillDisableActionAndWait(1, 1, "sess-1", "", "global", "1", "revision"); err == nil {
 		t.Fatalf("expected error for empty name")
 	}
-	if _, err := mgr.SendSkillDisableActionAndWait(1, 1, "sess-1", "grix-log-locator", "", "1"); err == nil {
+	if _, err := mgr.SendSkillDisableActionAndWait(1, 1, "sess-1", "grix-log-locator", "", "1", "revision"); err == nil {
 		t.Fatalf("expected error for empty scope")
 	}
 }
@@ -149,7 +149,7 @@ func TestSendSkillDisableActionAndWait_NotSupportedWhenOffline(t *testing.T) {
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	_, err := mgr.SendSkillDisableActionAndWait(9702, 9702, "sess-1", "grix-log-locator", "global", "9702")
+	_, err := mgr.SendSkillDisableActionAndWait(9702, 9702, "sess-1", "grix-log-locator", "global", "9702", "revision")
 	if err != ErrSkillDisableNotSupported {
 		t.Fatalf("err=%v want=%v", err, ErrSkillDisableNotSupported)
 	}
@@ -161,7 +161,7 @@ func TestSendSkillRefreshActionAndWait_NotSupportedWhenOffline(t *testing.T) {
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	err := mgr.SendSkillRefreshActionAndWait(9703, 9703, "sess-1", "9703")
+	_, err := mgr.SendSkillRefreshActionAndWait(9703, 9703, "sess-1", "9703")
 	if err != ErrSkillRefreshNotSupported {
 		t.Fatalf("err=%v want=%v", err, ErrSkillRefreshNotSupported)
 	}

@@ -37,8 +37,8 @@ func HandleAgentSkillEnable(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 		return
 	}
 
-	// 授权：请求者必须是 agent 主人或有效被共享者，否则拒绝（agent 共享多连接物理隔离）。
-	if ok, err := apiservice.CanUseAgent(userID, payload.AgentID); err != nil || !ok {
+	// 技能写操作仅允许主连接。
+	if !apiservice.CanManageAgentSkills(userID, payload.AgentID) {
 		conn.SendPayload(protocol.CmdAgentSkillEnableResp, pkt.Seq, protocol.AgentSkillEnableRespPayload{
 			Name: name, Scope: scope,
 			Error: "forbidden",
@@ -64,7 +64,7 @@ func HandleAgentSkillEnable(_ HubInterface, conn ConnInterface, pkt *protocol.Pa
 	// SendSkillEnableActionAndWait blocks up to 15s waiting for the connector's reply;
 	// run off the read pump like the skill_upload command does.
 	go func() {
-		result, err := mgr.SendSkillEnableActionAndWait(agentID, userID, sessionID, name, scope, actorID, force)
+		result, err := mgr.SendSkillEnableActionAndWait(agentID, userID, sessionID, name, scope, actorID, force, payload.SkillRevision)
 		resp := protocol.AgentSkillEnableRespPayload{Name: name, Scope: scope}
 		if err != nil {
 			resp.Error = err.Error()
@@ -108,7 +108,7 @@ func HandleAgentSkillDisable(_ HubInterface, conn ConnInterface, pkt *protocol.P
 		return
 	}
 
-	if ok, err := apiservice.CanUseAgent(userID, payload.AgentID); err != nil || !ok {
+	if !apiservice.CanManageAgentSkills(userID, payload.AgentID) {
 		conn.SendPayload(protocol.CmdAgentSkillDisableResp, pkt.Seq, protocol.AgentSkillDisableRespPayload{
 			Name: name, Scope: scope,
 			Error: "forbidden",
@@ -131,7 +131,7 @@ func HandleAgentSkillDisable(_ HubInterface, conn ConnInterface, pkt *protocol.P
 	sessionID := payload.SessionID
 
 	go func() {
-		result, err := mgr.SendSkillDisableActionAndWait(agentID, userID, sessionID, name, scope, actorID)
+		result, err := mgr.SendSkillDisableActionAndWait(agentID, userID, sessionID, name, scope, actorID, payload.SkillRevision)
 		resp := protocol.AgentSkillDisableRespPayload{Name: name, Scope: scope}
 		if err != nil {
 			resp.Error = err.Error()

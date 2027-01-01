@@ -102,12 +102,18 @@ void main() {
     await tester.tap(find.text('OpenClaw'));
     await tester.pumpAndSettle();
 
+    expect(find.text('OpenClaw 插件接入指南'), findsOneWidget);
+    expect(find.text('新增'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claude'));
+    await tester.pumpAndSettle();
     expect(find.text('新增'), findsOneWidget);
 
     await tester.tap(find.text('新增'));
     await tester.pumpAndSettle();
 
-    expect(find.text('新增 OpenClaw agent'), findsOneWidget);
+    expect(find.text('新增 Claude agent'), findsOneWidget);
     expect(find.byType(TextField), findsOneWidget);
     expect(find.text('名称'), findsOneWidget);
     expect(find.text('类型'), findsNothing);

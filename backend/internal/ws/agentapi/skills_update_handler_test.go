@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -311,7 +312,7 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncPropagatesPeersPreservingScopes(t *t
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	reporter := &agentConn{
+	reporter := &agentConn{isPrimary: true,
 		agentID:    9201,
 		ownerID:    2001,
 		clientID:   "reporter",
@@ -320,7 +321,7 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncPropagatesPeersPreservingScopes(t *t
 		send:       make(chan []byte, 4),
 		done:       make(chan struct{}),
 	}
-	peer := &agentConn{
+	peer := &agentConn{isPrimary: true,
 		agentID:    9202,
 		ownerID:    2001,
 		clientID:   "peer",
@@ -337,7 +338,7 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncPropagatesPeersPreservingScopes(t *t
 		send: make(chan []byte, 4),
 		done: make(chan struct{}),
 	}
-	otherType := &agentConn{
+	otherType := &agentConn{isPrimary: true,
 		agentID:    9203,
 		ownerID:    2001,
 		clientID:   "claude-peer",
@@ -421,8 +422,8 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncPropagatesPeersPreservingScopes(t *t
 
 func TestMergeLibrarySkillsCatalog_PreservesScopesAndDropsMissing(t *testing.T) {
 	dst := []toolruntime.LibrarySkillEntry{{
-		Name:   "a",
-		Digest: "old",
+		Name:         "a",
+		Digest:       "old",
 		EnableScopes: toolruntime.LibrarySkillEnableScopes{Global: "link", Project: "none"},
 	}}
 	src := []toolruntime.LibrarySkillEntry{
@@ -436,7 +437,7 @@ func TestMergeLibrarySkillsCatalog_PreservesScopesAndDropsMissing(t *testing.T) 
 	if out[0].Digest != "new" || out[0].EnableScopes.Global != "link" {
 		t.Fatalf("out[0]=%+v", out[0])
 	}
-	if out[1].Name != "b" || out[1].EnableScopes.Global != "none" {
+	if out[1].Name != "b" || out[1].EnableScopes.Global != "unavailable" {
 		t.Fatalf("out[1]=%+v", out[1])
 	}
 	if out[1].EnableScopes.Project != "unavailable" {
@@ -455,7 +456,7 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncDoesNotPropagateDifferentOwner(t *te
 	mgr := NewManager("", 30*time.Second, nil, nil, nil, nil)
 	defer mgr.Shutdown()
 
-	reporter := &agentConn{
+	reporter := &agentConn{isPrimary: true,
 		agentID:    9301,
 		ownerID:    3001,
 		clientID:   "reporter",
@@ -464,7 +465,7 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncDoesNotPropagateDifferentOwner(t *te
 		send:       make(chan []byte, 4),
 		done:       make(chan struct{}),
 	}
-	otherOwner := &agentConn{
+	otherOwner := &agentConn{isPrimary: true,
 		agentID:    9302,
 		ownerID:    3002,
 		clientID:   "other-owner",
@@ -507,5 +508,41 @@ func TestHandleSkillsUpdate_OwnerLibrarySyncDoesNotPropagateDifferentOwner(t *te
 	}
 	if len(otherOwner.librarySkills) != 1 {
 		t.Fatalf("different owner library len=%d want=1", len(otherOwner.librarySkills))
+	}
+}
+
+func TestSessionSkillSnapshotRequiresMatchingSession(t *testing.T) {
+	data := map[string]any{"session_id": "A", "skill_revision": strings.Repeat("a", 64), "skill_actions": []any{"skill_delete", "skill_enable"}, "skills": []any{map[string]any{"name": "test", "source": "project"}}, "library_skills": []any{}}
+	if parseSessionSkillSnapshot(data, "B") != nil {
+		t.Fatal("cross-session result")
+	}
+	view := parseSessionSkillSnapshot(data, "A")
+	if view == nil || len(view.Actions) != 2 || view.Actions[0] != "skill_delete" || len(view.Skills) != 1 {
+		t.Fatalf("bad snapshot: %+v", view)
+	}
+	delete(data, "skill_revision")
+	if parseSessionSkillSnapshot(data, "A") != nil {
+		t.Fatal("legacy snapshot must be read-only")
+	}
+}
+
+func TestSkillEnableRejectsTrustFailureOnLegacySuccess(t *testing.T) {
+	results := make(chan *skillLibraryActionResponse, 1)
+	pending := &pendingLocalAction{actionType: "skill_enable", skillLibraryResultCh: results}
+	new(Manager).handleSkillLibraryActionPendingResult(pending, protocol.LocalActionResultPayload{
+		Status: "ok", Result: map[string]any{"enable_state": "link", "hermes_trust": "failed"},
+	})
+	if result := <-results; result.Error == "" || result.EnableState == "link" {
+		t.Fatal("a link without project trust cannot be reported as successfully enabled")
+	}
+}
+
+func TestRecreatedLibraryEntryDoesNotInheritLink(t *testing.T) {
+	old := toolruntime.LibrarySkillEntry{Name: "demo", Dir: "old", EnableScopes: toolruntime.LibrarySkillEnableScopes{Global: "link"}}
+	next := old
+	next.Dir = "new"
+	merged := mergeLibrarySkillsCatalog([]toolruntime.LibrarySkillEntry{old}, []toolruntime.LibrarySkillEntry{next})
+	if merged[0].EnableScopes.Global != "unavailable" {
+		t.Fatal("recreated skill needs a new local scan")
 	}
 }

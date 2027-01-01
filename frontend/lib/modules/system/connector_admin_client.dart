@@ -177,6 +177,7 @@ class ConnectorAdminClient {
   /// 明确拒绝时回滚，未确认时返回 bindingPending，避免重复创建。
   Future<ConnectorCreatedAgent> createAgent({
     required String agentName,
+    String? agentAlias,
     required String clientType,
     Future<AgentModel?> Function(String id)? lookup,
     Future<bool> Function(String id)? offerRetry,
@@ -189,6 +190,7 @@ class ConnectorAdminClient {
       final created = await _create(
         requestId,
         agentName,
+        agentAlias,
         clientType,
         lookup,
         offerRetry,
@@ -208,6 +210,7 @@ class ConnectorAdminClient {
   Future<ConnectorCreatedAgent> _create(
     String requestId,
     String agentName,
+    String? agentAlias,
     String clientType,
     Future<AgentModel?> Function(String id)? lookup,
     Future<bool> Function(String id)? offerRetry,
@@ -235,6 +238,7 @@ class ConnectorAdminClient {
         op: 'create_agent',
         args: {
           'agent_name': agentName,
+          if (clientType == 'zeroclaw') 'agent_alias': agentAlias,
           'client_type': clientType,
           'request_id': requestId,
         },

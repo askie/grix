@@ -89,7 +89,9 @@ class _AgentInstallerViewState extends State<AgentInstallerView> {
         'name': widget.meta.label,
       }),
     );
-    final ok = await _service.installAgentViaApi(widget.meta.clientType);
+    final service = _service;
+    final ok = await service.installAgentViaApi(widget.meta.clientType);
+    if (ok && !service.isClosed) await service.probeAll(fresh: true);
     if (!mounted || gen != _generation) return;
     if (!ok) {
       setState(() {
@@ -107,8 +109,6 @@ class _AgentInstallerViewState extends State<AgentInstallerView> {
       _message = 'agent_installer_done'.tr;
       _progress = 1;
     });
-    await _service.probeAll(fresh: true);
-    if (!mounted || gen != _generation) return;
     widget.onInstalled?.call();
   }
 
@@ -311,11 +311,16 @@ class _AgentInstallerViewState extends State<AgentInstallerView> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          // 安装中 → 取消按钮
+          // 已提交的同步请求会继续执行，仅允许停止等待。
           if (_isBusy)
             TextButton(
               onPressed: _cancelInstall,
-              child: Text('common_cancel'.tr),
+              child: Text(
+                (_phase == _InstallPhase.checking
+                        ? 'common_cancel'
+                        : 'system_install_stop_waiting')
+                    .tr,
+              ),
             ),
 
           // idle → 开始安装

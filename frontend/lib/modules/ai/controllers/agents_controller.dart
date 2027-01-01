@@ -8,6 +8,7 @@ import '../../../data/providers/agent_category_service.dart';
 import '../../../data/providers/agent_service.dart';
 import '../../../data/providers/im_service.dart';
 import '../../../shared/utils/toast_util.dart';
+import '../../system/agent_client_type_meta.dart';
 import '../models/agent_editor_result.dart';
 import '../widgets/agent_share_sheet.dart';
 
@@ -226,7 +227,8 @@ class AgentsController extends GetxController {
       case 'zeroclaw':
         return 'ai_agent_client_type_zeroclaw'.tr;
       default:
-        return raw.trim();
+        return systemAgentClientTypeMeta(raw.trim().toLowerCase())?.label ??
+            raw.trim();
     }
   }
 

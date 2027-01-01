@@ -15,8 +15,10 @@ import (
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/copilot"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/cursor"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/gemini"
+	"github.com/askie/grix/backend/internal/agenttoolbar/agents/hermes"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/kimi"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/kiro"
+	"github.com/askie/grix/backend/internal/agenttoolbar/agents/openclaw"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/opencode"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/pi"
 	"github.com/askie/grix/backend/internal/agenttoolbar/agents/qwen"
@@ -184,6 +186,34 @@ func TestSelectGolden(t *testing.T) {
 			if string(want) != string(got)+"\n" {
 				t.Errorf("%s/%s: snapshot drifted from golden\n--- want\n%s\n--- got\n%s", key, sc.name, want, got)
 			}
+		}
+	}
+}
+
+func TestStoppingRemainsVisibleAndDisabled(t *testing.T) {
+	for _, pkg := range []core.Package{agy.New(), openclaw.New(), hermes.New(), reasonix.New(), gemini.New()} {
+		in := core.BuildInput{Binding: core.BindingInfo{BindingID: "id", Cwd: "/workspace"}, Run: toolruntime.RunState{State: "stopping", HasActiveRun: true}}
+		snap, err := pkg.Build(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range snap.Items {
+			if item.ItemID == "stop_output" {
+				found = item.Disabled && item.Loading
+			}
+		}
+		if !found {
+			t.Errorf("%s lacks disabled stopping feedback", pkg.Key())
+		}
+	}
+}
+func TestClaudeBusyRejectsSettingActions(t *testing.T) {
+	for _, action := range []string{"select_model", "select_mode", "select_reasoning_effort"} {
+		in := core.ActionInput{BuildInput: core.BuildInput{Run: toolruntime.RunState{HasActiveRun: true}}, Request: toolprotocol.ActionRequest{ActionID: action}}
+		result, err := claude.New().HandleAction(context.Background(), in)
+		if err != nil || result.Code != "agent_busy" {
+			t.Errorf("%s: %+v %v", action, result, err)
 		}
 	}
 }

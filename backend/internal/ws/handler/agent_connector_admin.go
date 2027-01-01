@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -299,6 +300,8 @@ func readConnectorBinding(userID int64, key string, replay bool) protocol.AgentC
 	}}
 }
 
+var zeroClawAlias = regexp.MustCompile("^[a-z0-9]+(_[a-z0-9]+)?$")
+
 // runConnectorAdminCreateAgent 由后端组合「建 Agent 行 → 下发 add_agent」。
 // 明确拒绝才回滚。回执丢失时保留同一 Agent ID，避免误删已落盘的绑定。
 func runConnectorAdminCreateAgent(
@@ -313,7 +316,14 @@ func runConnectorAdminCreateAgent(
 			ErrorCode: "invalid_payload",
 		}
 	}
-	clientType := strings.TrimSpace(connectorAdminArgString(args, "client_type"))
+	clientType := strings.ToLower(strings.TrimSpace(connectorAdminArgString(args, "client_type")))
+	if clientType == "openclaw" {
+		return protocol.AgentConnectorAdminRespPayload{Error: "OpenClaw requires plugin setup", ErrorCode: "unsupported"}
+	}
+	alias := strings.TrimSpace(connectorAdminArgString(args, "agent_alias"))
+	if clientType == "zeroclaw" && !zeroClawAlias.MatchString(alias) {
+		return protocol.AgentConnectorAdminRespPayload{Error: "Select an existing ZeroClaw alias", ErrorCode: "invalid_payload"}
+	}
 
 	// request_id also signals that the app understands binding_pending.
 	requestKey := bindingRequestKey(userID, channelAgentID, args)
@@ -362,6 +372,9 @@ func runConnectorAdminCreateAgent(
 		"agent_id":    strconv.FormatInt(created.ID, 10),
 		"api_key":     created.APIKey,
 		"client_type": created.AgentClientType,
+	}
+	if clientType == "zeroclaw" {
+		addArgs["agent_alias"] = alias
 	}
 	result, err := connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
 	if errors.Is(err, wsagentapi.ErrConnectorAdminTimeout) || (result != nil && result.ErrorCode == wsagentapi.ConnectorAdminErrTimeout) {
