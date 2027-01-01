@@ -22,7 +22,12 @@ func (m *Manager) sendShareSet(conn *agentConn, agentID int64, sendIfEmpty bool)
 	var activeShares []int64
 	var err error
 	if _, privateOnly := model.LookupCLIProfile(conn.clientType); !privateOnly {
-		activeShares, err = loadActiveSharedToIDs(agentID)
+		var agent model.Agent
+		if err = store.DB.Select("agent_client_type").First(&agent, agentID).Error; err == nil {
+			if _, restricted := model.LookupCLIProfile(agent.AgentClientType); !restricted {
+				activeShares, err = loadActiveSharedToIDs(agentID)
+			}
+		}
 	}
 	if err != nil {
 		logger.L.Warnf("load agent shares for control_share_set failed agent=%d err=%v", agentID, err)

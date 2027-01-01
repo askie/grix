@@ -2,6 +2,7 @@ package agentapi
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,8 @@ import (
 	pkgagentapi "github.com/askie/grix/backend/internal/pkg/agentapi"
 	"github.com/askie/grix/backend/internal/pkg/testutil"
 	"github.com/askie/grix/backend/internal/store"
+	"github.com/askie/grix/backend/internal/ws/protocol"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -471,5 +474,31 @@ func TestCLIProfileStaleGrantCannotAuthenticate(t *testing.T) {
 		if _, _, err := m.authenticateAgent(shareTestAgentID, shareTestPlainKey, shareTestUserB); err == nil {
 			t.Fatalf("shared login allowed: %s", p.ID)
 		}
+	}
+}
+
+func TestCLIProfileShareSyncChecksBothConnectionAndStoredType(t *testing.T) {
+	defer setupShareAuthDB(t)()
+	m := NewManager("", time.Second, nil, nil, nil, nil)
+	defer m.Shutdown()
+	require.NoError(t, store.DB.Create(&model.AgentShare{ID: 1, AgentID: shareTestAgentID, OwnerID: shareTestOwnerA, SharedTo: shareTestUserB, Status: model.AgentShareStatusActive}).Error)
+	for _, tc := range []struct {
+		stored, connected string
+		want              []string
+	}{
+		{"claude", "claude", []string{"82002"}},
+		{"kilo", "claude", []string{}},
+		{"claude", "kilo", []string{}},
+	} {
+		require.NoError(t, store.DB.Model(&model.Agent{}).Where("id = ?", shareTestAgentID).Update("agent_client_type", tc.stored).Error)
+		c := &agentConn{clientType: tc.connected, isPrimary: true, send: make(chan []byte, 1)}
+		m.sendShareSet(c, shareTestAgentID, true)
+		require.Len(t, c.send, 1)
+		var packet protocol.Packet
+		require.NoError(t, json.Unmarshal(<-c.send, &packet))
+		require.Equal(t, protocol.CmdControlShareSet, packet.Cmd)
+		var data protocol.ControlShareSetPayload
+		require.NoError(t, json.Unmarshal(packet.Payload, &data))
+		require.Equal(t, tc.want, data.SharedTo)
 	}
 }

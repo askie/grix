@@ -41,6 +41,9 @@ var (
 	// 仅拦截新建 / 改成该类型；已存在的同类型 agent 不受影响。
 	ErrAgentClientTypeDisabled = ErrCode{http.StatusBadRequest, 20020, "当前部署未启用该智能体类型"}
 
+	ErrAgentHasShares = ErrCode{http.StatusConflict, 20021, "请先撤销该 Agent 的共享，再切换类型"}
+	ErrAgentInGroup   = ErrCode{http.StatusConflict, 20022, "请先将该 Agent 移出群聊，再切换为仅限主人私聊的类型"}
+
 	// Gateway errors（大模型计费网关 C端自助）
 	ErrGatewayKeyNotFound           = ErrCode{http.StatusNotFound, 26001, "虚拟Key不存在"}
 	ErrGatewayKeyForbidden          = ErrCode{http.StatusForbidden, 26002, "无权操作该虚拟Key"}

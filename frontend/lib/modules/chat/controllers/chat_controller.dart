@@ -2919,10 +2919,20 @@ class ChatController extends GetxController with WidgetsBindingObserver {
     return _chatGroupController.dissolveGroup();
   }
 
+  bool get canConvertToGroup {
+    if (chatType != 'private' || isGroupChat) return false;
+    final session = imService.findSessionById(sessionId);
+    if (session?.peerType != 2) return true;
+    final peer = agentService.agents.firstWhereOrNull(
+      (agent) => agent.id == session!.peerId.trim(),
+    );
+    return peer != null && !peer.ownerChatOnly;
+  }
+
   /// 将当前私聊会话原地转换为群聊。成功后刷新会话详情以切换为群聊视图。
   Future<bool> convertToGroup() async {
     final sid = sessionId.trim();
-    if (sid.isEmpty || isGroupChat) return false;
+    if (sid.isEmpty || !canConvertToGroup) return false;
     final result = await sessionService.convertToGroup(
       sessionId: sid,
       name: displayChatTitle,

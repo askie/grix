@@ -1313,12 +1313,11 @@ class _AgentsViewState extends State<AgentsView> with RouteAware {
                         controller.openAgentEdit(agent);
                       },
                     ),
-                  // 共享：受 feature gate `agent_share` 控制（默认关闭，塘主按白名单/全量开放）；
-                  // 仅主人可共享 agent-api 类 agent（被共享的 agent 不能再共享）。
+                  // 主人可管理历史授权。仅私聊类型只允许撤销。
                   if (isAPI &&
-                      !agent.ownerChatOnly &&
                       controller.agentService.isOwnedByMe(agent) &&
-                      Get.find<FeatureFlagService>().isEnabled('agent_share'))
+                      (agent.ownerChatOnly ||
+                          Get.find<FeatureFlagService>().isEnabled('agent_share')))
                     _buildActionButton(
                       context: context,
                       icon: Icons.share_outlined,

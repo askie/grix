@@ -3,6 +3,8 @@ package service
 import (
 	"github.com/askie/grix/backend/internal/model"
 	"github.com/askie/grix/backend/internal/store"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func normalizeGroupMembers(operatorID int64, memberIDs []int64, memberTypes []int16) ([]int64, []int16, error) {
@@ -204,4 +206,27 @@ func uniqueMemberTypes(memberTypes []int16) []int16 {
 		result = append(result, mt)
 	}
 	return result
+}
+
+// Serialize group membership writes with changes to the owner-only policy.
+func lockGroupAgents(tx *gorm.DB, members []model.SessionMember) error {
+	var ids []int64
+	for _, member := range members {
+		if member.MemberType == 2 {
+			ids = append(ids, member.MemberID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var agents []model.Agent
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "agent_client_type").Where("id IN ?", ids).Order("id").Find(&agents).Error; err != nil {
+		return err
+	}
+	for _, agent := range agents {
+		if _, privateOnly := model.LookupCLIProfile(agent.AgentClientType); privateOnly {
+			return ErrMemberAgentUnavailable
+		}
+	}
+	return nil
 }

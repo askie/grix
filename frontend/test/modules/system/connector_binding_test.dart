@@ -95,6 +95,29 @@ void main() {
     },
   );
 
+  test(
+    'pending or contradictory admin responses never trigger success or rollback',
+    () async {
+      for (final reply in [
+        (202, {'binding_pending': true}),
+        (201, {'ok': true, 'started': false}),
+        (201, {'ok': true, 'agent_id': 'other'}),
+      ]) {
+        adapter.replies.addAll([
+          (200, []),
+          reply,
+          reply,
+          (200, []),
+          (200, []),
+          (200, []),
+        ]);
+        expect(await bind(), isFalse);
+        expect(deleted, isEmpty);
+        expect(adapter.replies, isEmpty);
+      }
+    },
+  );
+
   for (final id in ['42', '43']) {
     test(
       'ambiguous failure reconciles only the connected ID $id without deletion',

@@ -128,6 +128,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
 
   List<ConnectorCreatedAgent> _previous = const [];
   int _bindingCheck = 0;
+  String _bindingIssue = '';
 
   Future<void> _recheckBindings(int gen) async {
     final check = ++_bindingCheck;
@@ -139,10 +140,25 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
         Get.isRegistered<AgentService>() &&
         identical(service, Get.find<AgentService>()) &&
         service.isOwnedByMe(_channel);
-    final rows = await _client.previousBindings(current);
+    var issue = '';
+    final rows = await _client.previousBindings(
+      current,
+      onIssue: (code) {
+        if (code == ConnectorAdminErrorCode.rollbackFailed) {
+          issue = 'system_binding_cleanup_failed';
+        } else if (issue.isEmpty || issue == 'ai_agents_create_failed') {
+          issue = code == ConnectorAdminErrorCode.bindingFailed
+              ? 'ai_agents_create_failed'
+              : 'system_binding_pending';
+        }
+      },
+    );
     if (!current()) return;
-    setState(() => _previous = rows.where((a) => a.bindingPending).toList());
-    if (rows.isNotEmpty) await service.loadAgents();
+    setState(() {
+      _bindingIssue = issue;
+      _previous = rows.where((a) => a.bindingPending).toList();
+    });
+    if (rows.isNotEmpty || issue.isNotEmpty) await service.loadAgents();
   }
 
   Future<void> _loadInstallable() async {
@@ -151,6 +167,7 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
       _loading = true;
       _loadError = '';
       _previous = const [];
+      _bindingIssue = '';
     });
     unawaited(_recheckBindings(gen));
     try {
@@ -489,6 +506,9 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
 
   String _describe(Object error) {
     if (error is ConnectorAdminException) {
+      if (error.code == ConnectorAdminErrorCode.bindingFailed) {
+        return 'ai_agents_create_failed'.tr;
+      }
       if (error.isUnsupported) return 'remote_install_upgrade_connector'.tr;
       if (error.isOffline) return 'remote_install_host_offline'.tr;
       return error.message;
@@ -528,12 +548,17 @@ class _RemoteAgentInstallSheetState extends State<_RemoteAgentInstallSheet> {
             ),
             if (_channels.isNotEmpty) _buildChannelPicker(theme),
             const SizedBox(height: 8),
-            if (_previous.isNotEmpty)
+            if (_bindingIssue.isNotEmpty || _previous.isNotEmpty)
               ListTile(
                 title: Text(
-                  'system_binding_pending'.trParams({
-                    'name': _previous.map((a) => a.agentName).join(', '),
-                  }),
+                  [
+                    if (_bindingIssue.isNotEmpty)
+                      _bindingIssue.trParams({'name': widget.hostLabel}),
+                    if (_previous.isNotEmpty)
+                      'system_binding_pending'.trParams({
+                        'name': _previous.map((a) => a.agentName).join(', '),
+                      }),
+                  ].join('\n'),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),

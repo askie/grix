@@ -182,17 +182,40 @@ func runConnectorAdminPassthrough(
 	if err != nil {
 		return connectorAdminErrorResp(err)
 	}
+	if result == nil {
+		return protocol.AgentConnectorAdminRespPayload{Error: "Missing connector response", ErrorCode: "binding_unknown"}
+	}
 	if result.ErrorCode != "" || result.Error != "" {
 		return protocol.AgentConnectorAdminRespPayload{
 			Error:     result.Error,
 			ErrorCode: result.ErrorCode,
 		}
 	}
+	if op == connectorAdminOpAddAgent {
+		if !confirmedAdd(result, args) {
+			return protocol.AgentConnectorAdminRespPayload{Error: "Binding not confirmed", ErrorCode: "binding_unknown"}
+		}
+		confirmConnectorBinding(bindingRequestKey(userID, agentID, args), connectorAdminArgString(args, "agent_id"))
+	}
 	return protocol.AgentConnectorAdminRespPayload{Result: result.Result}
 }
 
+// Older connectors return the name and started flag without an ID.
+func confirmedAdd(result *wsagentapi.ConnectorAdminResult, args map[string]any) bool {
+	if result == nil || result.ErrorCode != "" || result.Error != "" {
+		return false
+	}
+	ack, ok := result.Result.(map[string]any)
+	name := connectorAdminArgString(args, "name")
+	if !ok || name == "" || ack["started"] != true || ack["name"] != name {
+		return false
+	}
+	id, present := ack["agent_id"]
+	return !present || (id != "" && id == connectorAdminArgString(args, "agent_id"))
+}
+
 // A lost WS response must be recoverable without guessing by agent name.
-// Only the owner/channel-scoped ID is retained, never the API key.
+// Persist only scoped IDs and sanitized outcomes, never credentials or connector messages.
 func bindingRequestKey(userID, channelAgentID int64, args map[string]any) string {
 	id, err := uuid.Parse(connectorAdminArgString(args, "request_id"))
 	if err != nil || id == uuid.Nil {
@@ -201,13 +224,64 @@ func bindingRequestKey(userID, channelAgentID int64, args map[string]any) string
 	return fmt.Sprintf("im:connector_admin:binding:%d:%d:%s", userID, channelAgentID, id.String())
 }
 
+const bindingTTL = 24 * time.Hour
+
+// Preserve the expiry and never promote a different or rejected request.
+// A plain positive ID is the rolling-upgrade representation of a pending add.
+func confirmConnectorBinding(key, id string) {
+	if key == "" || store.RDB == nil {
+		return
+	}
+	if n, err := strconv.ParseInt(id, 10, 64); err != nil || n <= 0 {
+		return
+	}
+	const promote = `if redis.call("get",KEYS[1])==ARGV[1] then
+        return redis.call("set",KEYS[1],"confirmed:"..ARGV[1],"KEEPTTL")
+    end return 0`
+	if err := store.RDB.Eval(context.Background(), promote, []string{key}, id).Err(); err != nil {
+		logger.L.Warnf("[connector-admin] binding confirmation unavailable agent=%s", id)
+	}
+}
+
+func recordBindingFailure(key string, failure protocol.AgentConnectorAdminRespPayload) protocol.AgentConnectorAdminRespPayload {
+	if key == "" {
+		return failure
+	}
+	code := failure.ErrorCode
+	switch code {
+	case "rollback_failed", "unavailable", "internal_error", "unsupported", "offline", "forbidden", "invalid_params", "remote_admin_disabled", "remote_admin_unavailable", "unsupported_op":
+	default:
+		if _, err := strconv.ParseUint(code, 10, 32); err != nil {
+			code = "binding_failed"
+		}
+	}
+	if err := store.RDB.Set(context.Background(), key, "failed:"+code, bindingTTL).Err(); err != nil {
+		logger.L.Warnf("[connector-admin] binding rejection tracking unavailable")
+	}
+	return failure
+}
+
 func lookupConnectorBinding(userID, channelAgentID int64, args map[string]any) protocol.AgentConnectorAdminRespPayload {
-	key := bindingRequestKey(userID, channelAgentID, args)
+	return readConnectorBinding(userID, bindingRequestKey(userID, channelAgentID, args), false)
+}
+
+func readConnectorBinding(userID int64, key string, replay bool) protocol.AgentConnectorAdminRespPayload {
 	unknown := protocol.AgentConnectorAdminRespPayload{Error: "Binding not confirmed", ErrorCode: "binding_unknown"}
 	if key == "" || store.RDB == nil {
 		return unknown
 	}
-	id, err := store.RDB.Get(context.Background(), key).Int64()
+	value, err := store.RDB.Get(context.Background(), key).Result()
+	if err != nil {
+		return unknown
+	}
+	if code, failed := strings.CutPrefix(value, "failed:"); failed {
+		if !replay && code != "rollback_failed" {
+			code = "binding_failed"
+		}
+		return protocol.AgentConnectorAdminRespPayload{Error: "Agent binding failed", ErrorCode: code}
+	}
+	raw, confirmed := strings.CutPrefix(value, "confirmed:")
+	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
 		return unknown
 	}
@@ -215,9 +289,13 @@ func lookupConnectorBinding(userID, channelAgentID int64, args map[string]any) p
 	if ec != nil || agent == nil {
 		return unknown
 	}
+	if !confirmed && agent.Online {
+		confirmConnectorBinding(key, raw)
+		confirmed = true
+	}
 	return protocol.AgentConnectorAdminRespPayload{Result: map[string]any{
-		"agent_id": strconv.FormatInt(id, 10), "agent_name": agent.AgentName,
-		"client_type": agent.AgentClientType, "binding_pending": !agent.Online,
+		"agent_id": raw, "agent_name": agent.AgentName,
+		"client_type": agent.AgentClientType, "binding_pending": !confirmed,
 	}}
 }
 
@@ -246,31 +324,33 @@ func runConnectorAdminCreateAgent(
 		if store.RDB == nil {
 			return protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"}
 		}
-		reserved, err := store.RDB.SetNX(context.Background(), requestKey, "0", 24*time.Hour).Result()
+		reserved, err := store.RDB.SetNX(context.Background(), requestKey, "0", bindingTTL).Result()
 		if err != nil {
 			return protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"}
 		}
 		if !reserved {
-			return lookupConnectorBinding(userID, channelAgentID, args)
+			return readConnectorBinding(userID, requestKey, true)
 		}
 	}
 	created, ec := apiservice.AgentCreateAPIForOwner(userID, agentName, "", "", "", clientType, false)
 	if ec != nil {
-		return protocol.AgentConnectorAdminRespPayload{
-			Error:     ec.Msg,
-			ErrorCode: strconv.Itoa(ec.BizCode),
-		}
+		return recordBindingFailure(requestKey, protocol.AgentConnectorAdminRespPayload{
+			Error: ec.Msg, ErrorCode: strconv.Itoa(ec.BizCode),
+		})
 	}
 
+	rollback := func(rejection protocol.AgentConnectorAdminRespPayload) protocol.AgentConnectorAdminRespPayload {
+		return recordBindingFailure(requestKey, rollbackConnectorAdminAgent(userID, created.ID, rejection))
+	}
 	if requestKey != "" {
-		if err := store.RDB.Set(context.Background(), requestKey, created.ID, 24*time.Hour).Err(); err != nil {
-			return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"})
+		if err := store.RDB.Set(context.Background(), requestKey, created.ID, bindingTTL).Err(); err != nil {
+			return rollback(protocol.AgentConnectorAdminRespPayload{Error: "Binding tracking unavailable", ErrorCode: "unavailable"})
 		}
 	}
 	wsURL := strings.TrimSpace(created.APIEndpoint)
 	if wsURL == "" {
 		// 服务端没配 agent-api 域名时连接器无从下手，不留孤儿行。
-		return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{
+		return rollback(protocol.AgentConnectorAdminRespPayload{
 			Error:     "agent api endpoint is not configured",
 			ErrorCode: "unavailable",
 		})
@@ -284,18 +364,14 @@ func runConnectorAdminCreateAgent(
 		"client_type": created.AgentClientType,
 	}
 	result, err := connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
-	pending := false
 	if errors.Is(err, wsagentapi.ErrConnectorAdminTimeout) || (result != nil && result.ErrorCode == wsagentapi.ConnectorAdminErrTimeout) {
 		// Retry the exact add, never the create. Older connectors may reject a
 		// duplicate even after persisting the first request, so keep it on error.
 		result, err = connectorAdminDispatch(mgr, channelAgentID, userID, connectorAdminOpAddAgent, addArgs)
-		pending = err != nil || result == nil || result.ErrorCode != "" || result.Error != ""
 	} else if err != nil {
-		return rollbackConnectorAdminAgent(userID, created.ID, connectorAdminErrorResp(err))
-	} else if result == nil || result.ErrorCode == "binding_unknown" {
-		pending = true
-	} else if result.ErrorCode != "" || result.Error != "" {
-		return rollbackConnectorAdminAgent(userID, created.ID, protocol.AgentConnectorAdminRespPayload{
+		return rollback(connectorAdminErrorResp(err))
+	} else if result != nil && result.ErrorCode != "binding_unknown" && (result.ErrorCode != "" || result.Error != "") {
+		return rollback(protocol.AgentConnectorAdminRespPayload{
 			Error:     result.Error,
 			ErrorCode: result.ErrorCode,
 		})
@@ -304,6 +380,10 @@ func runConnectorAdminCreateAgent(
 	logger.L.Infof("[connector-admin] audit created agent user=%d channel_agent=%d new_agent=%d client_type=%s",
 		userID, channelAgentID, created.ID, clientType)
 
+	pending := err != nil || !confirmedAdd(result, addArgs)
+	if !pending {
+		confirmConnectorBinding(requestKey, connectorAdminArgString(addArgs, "agent_id"))
+	}
 	if pending && requestKey == "" {
 		// Pre-negotiation clients treat every result object as success.
 		return protocol.AgentConnectorAdminRespPayload{Error: "Binding not confirmed. Check the agent list before retrying.", ErrorCode: "binding_unknown"}

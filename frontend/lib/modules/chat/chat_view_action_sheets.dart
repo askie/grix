@@ -3075,7 +3075,7 @@ Future<void> _showChatMenuSheet(
                           );
                         },
                       )),
-                    if (controller.chatType == 'private')
+                    if (controller.canConvertToGroup)
                       Material(type: MaterialType.transparency, child: ListTile(
                         leading: const Icon(Icons.group_add_rounded),
                         title: Text('chat_convert_to_group'.tr),

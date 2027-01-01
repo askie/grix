@@ -110,6 +110,9 @@ func SessionAddMembers(userID int64, sessionID string, memberIDs []int64, member
 
 		if len(toInsert) > 0 {
 			if err := store.DB.Transaction(func(tx *gorm.DB) error {
+				if err := lockGroupAgents(tx, toInsert); err != nil {
+					return err
+				}
 				result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&toInsert)
 				if result.Error != nil {
 					return result.Error

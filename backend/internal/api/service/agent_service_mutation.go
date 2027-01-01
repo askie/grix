@@ -20,6 +20,7 @@ import (
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // marshalVoiceWelcomeI18n 把 owner 填写的语音开场白多语言 map 按 key 归一化后编码为 jsonb。
@@ -272,6 +273,80 @@ func ResolveAgentAPIOwner(actorAgentID int64) (int64, *errcode.ErrCode) {
 	return actor.OwnerID, nil
 }
 
+var (
+	ErrAgentHasShares = errors.New("revoke agent shares before switching client type")
+	ErrAgentInGroup   = errors.New("remove agent from groups before switching to owner-only chat")
+)
+
+// PersistAgentClientType uses the same access boundary for primary WS auth and REST edits.
+func PersistAgentClientType(agentID int64, clientType string) error {
+	normalized := model.NormalizeAgentClientType(clientType)
+	if normalized == "" {
+		return nil
+	}
+	return updateAgentFields(agentID, map[string]any{"agent_client_type": normalized})
+}
+
+// CheckAgentClientTransition is a read-only preflight before WS admission.
+// The writer repeats it with the Agent row locked after winning admission.
+func CheckAgentClientTransition(agentID int64, current, next string) error {
+	if next == "" {
+		return nil
+	}
+	_, err := checkAgentClientTransition(store.DB, agentID, current, next)
+	return err
+}
+
+func checkAgentClientTransition(tx *gorm.DB, agentID int64, current, next string) (bool, error) {
+	_, wasPrivate := model.LookupCLIProfile(current)
+	_, private := model.LookupCLIProfile(next)
+	if wasPrivate == private {
+		return false, nil
+	}
+
+	var count int64
+	if err := tx.Model(&model.AgentShare{}).Where("agent_id = ? AND status = ? AND (expires_at IS NULL OR expires_at > ?)", agentID, model.AgentShareStatusActive, time.Now()).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return false, ErrAgentHasShares
+	}
+	if private {
+		if err := tx.Model(&model.SessionMember{}).Joins("JOIN sessions ON sessions.session_id = session_members.session_id").
+			Where("member_type = 2 AND member_id = ? AND session_type = ? AND sessions.is_deleted = false AND session_members.is_tombstone = false", agentID, model.SessionTypeGroup).Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return false, ErrAgentInGroup
+		}
+	}
+	return true, nil
+}
+
+func updateAgentFields(agentID int64, updates map[string]any) error {
+	next, changing := updates["agent_client_type"].(string)
+	if !changing {
+		return store.DB.Model(&model.Agent{}).Where("id = ?", agentID).Updates(updates).Error
+	}
+	crossed := false
+	err := store.DB.Transaction(func(tx *gorm.DB) error {
+		var current model.Agent
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "agent_client_type").First(&current, agentID).Error; err != nil {
+			return err
+		}
+		var err error
+		crossed, err = checkAgentClientTransition(tx, agentID, current.AgentClientType, next)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&current).Updates(updates).Error
+	})
+	if err == nil && crossed {
+		notifyAgentShareChanged(agentID)
+	}
+	return err
+}
+
 func AgentUpdate(userID, agentID int64, req AgentUpdateReq) (*AgentResp, *errcode.ErrCode) {
 	var agent model.Agent
 	if err := store.DB.First(&agent, agentID).Error; err != nil {
@@ -472,7 +547,16 @@ func AgentUpdate(userID, agentID int64, req AgentUpdateReq) (*AgentResp, *errcod
 
 	if len(updates) > 0 {
 		updates["updated_at"] = time.Now()
-		store.DB.Model(&agent).Updates(updates)
+		if err := updateAgentFields(agentID, updates); err != nil {
+			switch {
+			case errors.Is(err, ErrAgentHasShares):
+				return nil, &errcode.ErrAgentHasShares
+			case errors.Is(err, ErrAgentInGroup):
+				return nil, &errcode.ErrAgentInGroup
+			default:
+				return nil, &errcode.ErrInternal
+			}
+		}
 	}
 
 	if updates["agent_name"] != nil || updates["introduction"] != nil || updates["system_prompt"] != nil {

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/askie/grix/backend/internal/systemsetting"
 	wsagentapi "github.com/askie/grix/backend/internal/ws/agentapi"
 	"github.com/askie/grix/backend/internal/ws/protocol"
+	"github.com/stretchr/testify/require"
 )
 
 func findConnectorAdminResp(sent []sentPayload) (protocol.AgentConnectorAdminRespPayload, bool) {
@@ -410,7 +412,7 @@ func TestHandleAgentConnectorAdmin_CreateAgentKeepsAgentOnSuccess(t *testing.T) 
 	seedConnectorAdminChannelAgent(t, ownerID, channelAgentID)
 
 	stubConnectorAdminDispatch(t, func(string, map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
-		return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"ok": true}}, nil
+		return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"name": "keep-me", "started": true}}, nil
 	})
 
 	resp := runConnectorAdminCreate(t, ownerID, channelAgentID, "keep-me")
@@ -473,13 +475,14 @@ func TestConnectorAdminAddRequiresOptIn(t *testing.T) {
 			if args["client_type"] != "cline" || args["agent_id"] != "123" || args["api_key"] != "test" {
 				t.Error("lost add fields")
 			}
+			return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"name": "test", "started": true}}, nil
 		} else if args["agent_type"] != "cline" || args["upgrade"] != true || len(args) != 2 {
 			t.Error("unexpected install args")
 		}
 		return &wsagentapi.ConnectorAdminResult{}, nil
 	})
 	add := func(id string) string {
-		return runConnectorAdminPassthrough(nil, 1, 2, connectorAdminOpAddAgent, map[string]any{"client_type": id, "agent_id": "123", "api_key": "test"}).ErrorCode
+		return runConnectorAdminPassthrough(nil, 1, 2, connectorAdminOpAddAgent, map[string]any{"name": "test", "client_type": id, "agent_id": "123", "api_key": "test"}).ErrorCode
 	}
 	for _, p := range model.CLIProfiles() {
 		if add(p.ID) != "forbidden" {
@@ -526,7 +529,7 @@ func TestConnectorAdminCreateRetriesLostAckWithoutDeletingBinding(t *testing.T) 
 				if !recovered {
 					return &wsagentapi.ConnectorAdminResult{Error: "already exists"}, nil
 				}
-				return &wsagentapi.ConnectorAdminResult{}, nil
+				return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"name": args["name"], "started": true, "agent_id": id}}, nil
 			})
 			resp := runConnectorAdminCreateAgent(nil, ownerID, 9782, map[string]any{"agent_name": "keep-timeout", "client_type": "claude", "request_id": "ac5728f5-5883-4fec-a7d1-a2113f154675"})
 			result, ok := resp.Result.(map[string]any)
@@ -571,4 +574,99 @@ func TestConnectorAdminLostResponseLookup(t *testing.T) {
 	if lookupConnectorBinding(ownerID, 9783, args).Result != nil || lookupConnectorBinding(ownerID+1, 9782, args).Result != nil {
 		t.Fatal("lookup crossed channel or owner")
 	}
+}
+
+func TestConnectorAdminBindingProof(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		for _, tc := range []struct {
+			name    string
+			ack     any
+			pending bool
+		}{
+			{"nil", nil, true},
+			{"envelope only", map[string]any{"ok": true}, true},
+			{"not started", map[string]any{"name": "trial", "started": false}, true},
+			{"wrong name", map[string]any{"name": "other", "started": true}, true},
+			{"wrong ID", map[string]any{"name": "trial", "started": true, "agent_id": "wrong"}, true},
+			{"legacy", map[string]any{"name": "trial", "started": true}, false},
+		} {
+			t.Run("retry="+strconv.FormatBool(retry)+"/"+tc.name, func(t *testing.T) {
+				defer setupSendMsgTest(t)()
+				seedConnectorAdminOwner(t, 9781)
+				calls := 0
+				stubConnectorAdminDispatch(t, func(op string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+					calls++
+					if retry && calls == 1 {
+						return nil, wsagentapi.ErrConnectorAdminTimeout
+					}
+					return &wsagentapi.ConnectorAdminResult{Result: tc.ack}, nil
+				})
+				args := map[string]any{"agent_name": "trial", "client_type": "claude", "request_id": "ac5728f5-5883-4fec-a7d1-a2113f154675"}
+				resp := runConnectorAdminCreateAgent(nil, 9781, 9782, args)
+				require.Empty(t, resp.ErrorCode)
+				require.Equal(t, tc.pending, resp.Result.(map[string]any)["binding_pending"])
+				before := calls
+				repeat := runConnectorAdminCreateAgent(nil, 9781, 9782, args)
+				require.Equal(t, before, calls)
+				require.Equal(t, tc.pending, repeat.Result.(map[string]any)["binding_pending"])
+				require.NotContains(t, repeat.Result, "api_key")
+			})
+		}
+	}
+}
+
+func TestConnectorAdminBindingRejectionReplay(t *testing.T) {
+	defer setupSendMsgTest(t)()
+	seedConnectorAdminOwner(t, 9781)
+	calls := 0
+	stubConnectorAdminDispatch(t, func(op string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+		calls++
+		if calls == 1 {
+			return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"name": "taken", "started": true}}, nil
+		}
+		return &wsagentapi.ConnectorAdminResult{ErrorCode: "internal_error", Error: "sensitive"}, nil
+	})
+	args := map[string]any{"agent_name": "taken", "client_type": "claude"}
+	require.Empty(t, runConnectorAdminCreateAgent(nil, 9781, 9782, args).ErrorCode)
+	for i, name := range []string{"taken", "rejected"} {
+		args["agent_name"] = name
+		args["request_id"] = strconv.Itoa(i) + "c5728f5-5883-4fec-a7d1-a2113f154675"
+		first := runConnectorAdminCreateAgent(nil, 9781, 9782, args)
+		require.NotEmpty(t, first.ErrorCode)
+		require.Equal(t, first.ErrorCode, runConnectorAdminCreateAgent(nil, 9781, 9782, args).ErrorCode)
+		require.Equal(t, "binding_failed", lookupConnectorBinding(9781, 9782, args).ErrorCode)
+		value, err := store.RDB.Get(context.Background(), bindingRequestKey(9781, 9782, args)).Result()
+		require.NoError(t, err)
+		require.NotContains(t, value, "sensitive")
+	}
+	require.Equal(t, 2, calls)
+}
+
+func TestConnectorAdminManualRetryPromotesOnlyMatchingBinding(t *testing.T) {
+	defer setupSendMsgTest(t)()
+	seedConnectorAdminOwner(t, 9781)
+	started := false
+	stubConnectorAdminDispatch(t, func(_ string, args map[string]any) (*wsagentapi.ConnectorAdminResult, error) {
+		return &wsagentapi.ConnectorAdminResult{Result: map[string]any{"name": args["name"], "agent_id": args["agent_id"], "started": started}}, nil
+	})
+	args := map[string]any{"agent_name": "trial", "client_type": "claude", "request_id": "ac5728f5-5883-4fec-a7d1-a2113f154675"}
+	saved := runConnectorAdminCreateAgent(nil, 9781, 9782, args).Result.(map[string]any)
+	require.Equal(t, true, saved["binding_pending"])
+	retry := map[string]any{"agent_id": saved["agent_id"], "request_id": args["request_id"], "name": "trial", "client_type": "claude"}
+	add := func() string {
+		return runConnectorAdminPassthrough(nil, 9781, 9782, connectorAdminOpAddAgent, retry).ErrorCode
+	}
+	pending := func() any { return lookupConnectorBinding(9781, 9782, args).Result.(map[string]any)["binding_pending"] }
+	require.Equal(t, "binding_unknown", add())
+	started = true
+	retry["agent_id"] = "123"
+	require.Empty(t, add())
+	require.Equal(t, true, pending())
+	retry["agent_id"] = saved["agent_id"]
+	require.Empty(t, add())
+	require.Equal(t, false, pending())
+	ttl, err := store.RDB.TTL(context.Background(), bindingRequestKey(9781, 9782, args)).Result()
+	require.NoError(t, err)
+	require.Positive(t, ttl)
+	require.LessOrEqual(t, ttl, bindingTTL)
 }

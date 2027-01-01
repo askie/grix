@@ -279,6 +279,9 @@ func SessionCreateGroup(userID int64, name string, memberIDs []int64, memberType
 				SessionID: sessionID, MemberID: mid, MemberType: mt, Role: 1, LastActiveAt: now, JoinedAt: now,
 			})
 		}
+		if err := lockGroupAgents(tx, members); err != nil {
+			return err
+		}
 		if err := tx.Create(&members).Error; err != nil {
 			return err
 		}

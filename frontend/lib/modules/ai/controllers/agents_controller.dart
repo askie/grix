@@ -305,7 +305,7 @@ class AgentsController extends GetxController {
 
   /// 打开「共享管理」面板：仅 agent 主人可用（被共享的 agent 不能再共享）。
   void openAgentShare(AgentModel agent) {
-    if (agent.ownerChatOnly || !agentService.isOwnedByMe(agent)) return;
+    if (!agentService.isOwnedByMe(agent)) return;
     final ctx = Get.context;
     if (ctx == null) return;
     showAgentShareSheet(ctx, agent);

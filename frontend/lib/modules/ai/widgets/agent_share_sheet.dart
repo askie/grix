@@ -64,6 +64,7 @@ class _AgentShareSheetState extends State<_AgentShareSheet> {
     if (_busy) return;
     setState(() => _busy = true);
     final ok = await _agentService.revokeAgentShare(widget.agent.id, userId);
+    if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {
       await _reload();
@@ -73,9 +74,10 @@ class _AgentShareSheetState extends State<_AgentShareSheet> {
   }
 
   Future<void> _add(String userId) async {
-    if (_busy) return;
+    if (widget.agent.ownerChatOnly || _busy) return;
     setState(() => _busy = true);
     final ok = await _agentService.shareAgentTo(widget.agent.id, userId);
+    if (!mounted) return;
     setState(() => _busy = false);
     if (ok) {
       await _reload();
@@ -188,53 +190,55 @@ class _AgentShareSheetState extends State<_AgentShareSheet> {
                       ),
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: _busy ? null : _openAddPicker,
-                    icon: const Icon(Icons.person_add_alt_1, size: 18),
-                    label: Text('ai_agent_share_add'.tr),
-                  ),
+                  if (!widget.agent.ownerChatOnly)
+                    TextButton.icon(
+                      onPressed: _busy ? null : _openAddPicker,
+                      icon: const Icon(Icons.person_add_alt_1, size: 18),
+                      label: Text('ai_agent_share_add'.tr),
+                    ),
                 ],
               ),
             ),
             // 共享边界提示：告知主人共享后会向被共享者开放本机能力，并且对方与 agent 的
             // 对话历史也会落在本机。这是设计上的"宿主机能力完全开放"契约，需要主人知情。
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest.withValues(
-                    alpha: 0.6,
-                  ),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: theme.colorScheme.outlineVariant.withValues(
-                      alpha: 0.5,
+            if (!widget.agent.ownerChatOnly)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(
+                      alpha: 0.6,
                     ),
-                  ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.info_outline,
-                      size: 18,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'ai_agent_share_notice'.tr,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                          height: 1.4,
-                        ),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: theme.colorScheme.outlineVariant.withValues(
+                        alpha: 0.5,
                       ),
                     ),
-                  ],
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.info_outline,
+                        size: 18,
+                        color: theme.colorScheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'ai_agent_share_notice'.tr,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                            height: 1.4,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
             const Divider(height: 1),
             if (_loading)
               const Padding(

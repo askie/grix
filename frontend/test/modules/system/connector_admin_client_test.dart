@@ -258,6 +258,7 @@ void main() {
       expect(im.calls.last['agent_id'], 'agent-channel');
       expect(im.calls.last['args'], {
         'name': 'c',
+        'request_id': im.calls.first['args']['request_id'],
         'agent_id': '42',
         'api_key': 'fixture',
         'ws_url': 'ws://invalid',
@@ -344,6 +345,96 @@ void main() {
       ]);
     },
   );
+  test(
+    'recheck rotates past unconfirmed IDs, reports expiry and removes rejected requests',
+    () async {
+      final expires = DateTime.now()
+          .add(const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      const prefix = 'connector.binding.owner.a.';
+      SharedPreferences.setMockInitialValues({
+        for (var i = 0; i < 7; i++) '$prefix$i': expires + i,
+        '${prefix}expired': 1,
+      });
+      final scoped = ConnectorAdminClient('a', ownerId: 'owner');
+      final issues = <String>[];
+      im.respond = (_) {
+        final id = im.calls.last['args']['request_id'];
+        if (id == '0') return pending;
+        if (id == '1') {
+          throw const ConnectorAdminException(
+            'rejected',
+            code: 'binding_failed',
+          );
+        }
+        throw const ConnectorAdminException(
+          'unconfirmed',
+          code: 'binding_unknown',
+        );
+      };
+      expect(
+        await scoped.previousBindings(() => true, onIssue: issues.add),
+        isEmpty,
+      );
+      expect(im.calls, hasLength(5));
+      expect(issues, hasLength(6));
+      expect(
+        (await scoped.previousBindings(
+          () => true,
+          onIssue: issues.add,
+        )).single.agentId,
+        '42',
+      );
+      expect(issues, contains('binding_failed'));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('${prefix}expired'), isFalse);
+      expect(prefs.containsKey('${prefix}1'), isFalse);
+      expect(prefs.containsKey('${prefix}0'), isTrue);
+    },
+  );
+
+  test(
+    'lost response followed by explicit rejection clears tracking',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final scoped = ConnectorAdminClient('a', ownerId: 'owner');
+      im.respond = (op) => throw ConnectorAdminException(
+        'fixture',
+        code: op == 'create_agent' ? 'timeout' : 'binding_failed',
+      );
+      await expectLater(
+        scoped.createAgent(
+          agentName: 'c',
+          clientType: 'cline',
+          pollDelay: Duration.zero,
+        ),
+        throwsA(
+          isA<ConnectorAdminException>().having(
+            (e) => e.code,
+            'code',
+            'binding_failed',
+          ),
+        ),
+      );
+      expect((await SharedPreferences.getInstance()).getKeys(), isEmpty);
+      expect(im.calls, hasLength(2));
+    },
+  );
+
+  test('manual retry rejects a mismatched connector agent ID', () async {
+    im.respond = (op) => op == 'create_agent'
+        ? pending
+        : {'name': 'c', 'agent_id': '43', 'started': true};
+    final created = await client.createAgent(
+      agentName: 'c',
+      clientType: 'cline',
+      pollDelay: Duration.zero,
+      lookup: (id) async => agent(id, false),
+      offerRetry: (_) async => true,
+    );
+    expect(created.bindingPending, isTrue);
+  });
+
   test('missing creation identity is an unknown binding outcome', () async {
     im.nextResult = {'agent_name': 'lost'};
     await expectLater(

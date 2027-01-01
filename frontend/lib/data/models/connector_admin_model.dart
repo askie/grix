@@ -16,6 +16,7 @@ class ConnectorAdminErrorCode {
   /// 连接器没在时限内回执。
   static const String timeout = 'timeout';
   static const String disconnected = 'disconnected';
+  static const String bindingFailed = 'binding_failed';
   static const String bindingUnknown = 'binding_unknown';
   static const String rollbackFailed = 'rollback_failed';
 

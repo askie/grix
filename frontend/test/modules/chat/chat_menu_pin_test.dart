@@ -226,6 +226,30 @@ void main() {
     );
   }
 
+  testWidgets(
+    'owner-only chat cannot be converted even by a direct controller call',
+    (tester) async {
+      await tester.runAsync(() async {
+        imService.sessions.assignAll([
+          _session(id: 'a1', type: 'private', peerId: '42', peerType: 2),
+        ]);
+        final agents = Get.find<AgentService>().agents;
+        agents.assignAll([
+          AgentModel(id: '42', agentName: 'bot', agentClientType: 'kilo'),
+        ]);
+        final chat = ChatController()
+          ..sessionId = 'a1'
+          ..chatType = 'private';
+        expect(chat.canConvertToGroup, isFalse);
+        expect(await chat.convertToGroup(), isFalse);
+        agents.assignAll([
+          AgentModel(id: '42', agentName: 'bot', agentClientType: 'claude'),
+        ]);
+        expect(chat.canConvertToGroup, isTrue);
+      });
+    },
+  );
+
   testWidgets('对端已在首页置顶、当前私聊会话未置顶：菜单显示 Pin to top，点击走会话级接口', (
     WidgetTester tester,
   ) async {

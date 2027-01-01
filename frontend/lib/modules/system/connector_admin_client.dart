@@ -39,8 +39,9 @@ class ConnectorAdminClient {
 
   /// Read-only recovery when reopening a host. No automatic navigation or replay.
   Future<List<ConnectorCreatedAgent>> previousBindings(
-    bool Function() current,
-  ) async {
+    bool Function() current, {
+    void Function(String code)? onIssue,
+  }) async {
     if (ownerId.isEmpty) return const [];
     final results = <ConnectorCreatedAgent>[];
     try {
@@ -52,16 +53,33 @@ class ConnectorAdminClient {
       keys.sort(
         (a, b) => (prefs.getInt(b) ?? 0).compareTo(prefs.getInt(a) ?? 0),
       );
+      // Rotate pages across checks. In-flight and old-server unknown IDs
+      // must not permanently hide older bindings. Keep only a request ID.
+      final cursorKey = 'connector.bindingCursor.$ownerId.$channelAgentId';
+      final cursor = prefs.getString(cursorKey);
+      final offset = cursor == null
+          ? -1
+          : keys.indexOf('$_pendingPrefix$cursor');
+      if (offset >= 0) {
+        final first = keys.sublist(0, offset);
+        keys.removeRange(0, offset);
+        keys.addAll(first);
+      }
       var attempts = 0;
+      String? next;
       for (final key in keys) {
         if ((prefs.getInt(key) ?? 0) <= DateTime.now().millisecondsSinceEpoch) {
           await prefs.remove(key);
+          onIssue?.call(ConnectorAdminErrorCode.bindingUnknown);
           continue;
         }
         if (!current()) break;
-        if (attempts >= 5) continue;
-        attempts++;
         final requestId = key.substring(_pendingPrefix.length);
+        if (attempts >= 5) {
+          next ??= requestId;
+          continue;
+        }
+        attempts++;
         try {
           final data = await _im.requestConnectorAdmin(
             agentId: channelAgentId,
@@ -69,15 +87,36 @@ class ConnectorAdminClient {
             args: {'request_id': requestId},
           );
           if (!current()) break;
-          if (data is! Map || data['binding_pending'] is! bool) continue;
+          if (data is! Map || data['binding_pending'] is! bool) {
+            onIssue?.call(ConnectorAdminErrorCode.bindingUnknown);
+            continue;
+          }
           final agent = ConnectorCreatedAgent.fromJson(
             Map<String, dynamic>.from(data),
           );
-          if (agent.agentId.isEmpty || agent.agentName.isEmpty) continue;
+          if (agent.agentId.isEmpty || agent.agentName.isEmpty) {
+            onIssue?.call(ConnectorAdminErrorCode.bindingUnknown);
+            continue;
+          }
           if (!agent.bindingPending) await prefs.remove(key);
           results.add(agent);
         } on ConnectorAdminException catch (e) {
+          if (!current()) break;
+          if (e.code == ConnectorAdminErrorCode.bindingFailed ||
+              e.code == ConnectorAdminErrorCode.rollbackFailed) {
+            await prefs.remove(key);
+            onIssue?.call(e.code);
+            continue;
+          }
+          onIssue?.call(ConnectorAdminErrorCode.bindingUnknown);
           if (e.code != ConnectorAdminErrorCode.bindingUnknown) break;
+        }
+      }
+      if (current()) {
+        if (next != null) {
+          await prefs.setString(cursorKey, next);
+        } else if (cursor != null) {
+          await prefs.remove(cursorKey);
         }
       }
     } catch (_) {
@@ -221,6 +260,10 @@ class ConnectorAdminClient {
           if (matches(response) && response['binding_pending'] is bool) break;
           response = null;
         } on ConnectorAdminException catch (statusError) {
+          if (statusError.code == ConnectorAdminErrorCode.bindingFailed ||
+              statusError.code == ConnectorAdminErrorCode.rollbackFailed) {
+            rethrow;
+          }
           if (statusError.isUnsupported ||
               statusError.code == 'invalid_payload') {
             break;
@@ -229,7 +272,10 @@ class ConnectorAdminClient {
       }
     }
     if (!matches(response) ||
-        (response['binding_pending'] != null &&
+        (response['binding_pending'] != true &&
+            (response['agent_name'] != agentName ||
+                response['client_type'] != clientType)) ||
+        (response.containsKey('binding_pending') &&
             response['binding_pending'] is! bool)) {
       throw unknown;
     }
@@ -289,13 +335,18 @@ class ConnectorAdminClient {
           op: 'add_agent',
           args: {
             'agent_id': id,
+            'request_id': requestId,
             'name': agentName,
             'client_type': clientType,
             'api_key': key,
             'ws_url': url,
           },
         );
-        if (ack is Map && ack['started'] == true && ack['name'] == agentName) {
+        if (ack is Map &&
+            ack['started'] == true &&
+            ack['name'] == agentName &&
+            (!ack.containsKey('agent_id') ||
+                ack['agent_id']?.toString() == id)) {
           return confirmed();
         }
       } on ConnectorAdminException {

@@ -8,7 +8,7 @@
 
 `backend/internal/model/cli_profile.go` 维护显式开启的品牌。`agent_client_types.enabled` 缺省或为空时仅开放原有稳定类型。新品牌鉴权要求主连接、已启用及匹配的健康适配器。审批拦截前及普通事件下发时限制主人私聊，禁止其他 Agent 派发。以品牌确定 provider。历史导入只允许主人显式选择连接器当前列出的未绑定记录，原生 ID 和工作区必须唯一匹配。工具栏只提供当前状态允许的操作。
 
-共享创建、建群和邀请入群按品牌校验。历史共享可由主人查询和撤销，不再授权登录或使用，也不向连接器分发。管理后台逐项启用试点，关闭后已连接的会话在下次认证时受限。
+共享创建、建群、邀请入群和私聊转群均在事务中锁定 Agent 并校验品牌。REST 和主连接认证跨越主人私聊权限边界前，主人须撤销有效共享。转入试点类型前须先移出群聊。历史共享可由主人查询和撤销，不再授权登录或使用，也不向连接器分发。共享连接不得改写品牌。管理后台逐项启用试点，关闭后已连接的会话在下次认证时受限。
 
 实验品牌只把对应传输的首次缺绑定结构转换为目录卡。授权回传必须命中该会话的 permission 索引，避免通用授权回退丢失粒度。ZCode 仅允许单次和拒绝，ACP 授权还须由连接器核实原生选项。
 
@@ -18,7 +18,9 @@ Flutter 系统探测页用同一份服务端允许列表过滤手动安装品牌
 
 桌面端读取连接器写出的本机端口。创建后若未发送添加请求或连接器明确拒绝，按刚创建的 ID 回滚。手机由后端进行相同补偿。Agent、默认私聊、成员事件及主 Agent 初始权限在同一事务内创建。删除时同步提交默认私聊删除和授权撤销，提交后再发通知。补偿失败返回 `rollback_failed`。
 
-手机创建时传 UUID 格式的 `request_id`，表示可处理 `binding_pending`。服务端用 Redis 按主人、通道和请求保留 24 小时的 Agent ID 映射，重复请求只查询。创建回包丢失时用 `binding_status` 读回原 ID 和连接状态，查询不会返回密钥。手机仅保留按账号和通道隔离的请求编号及过期时间。再次打开时最多复查最近五条，确认后清除，不自动跳转。旧客户端遇到未决结果时收到 `binding_unknown` 错误，避免把未决结果当作成功。
+手机创建时传 UUID 格式的 `request_id`，表示可处理 `binding_pending`。服务端用 Redis 按主人、通道和请求保留 24 小时的结果。数字 0 表示占位，正整数兼容旧版 Agent ID。核实启动回执或在线状态后写入 `confirmed:<ID>`，后续离线不撤销确认。明确失败写入 `failed:<错误码>`，不保存错误正文或密钥。重复请求只查询，不再创建。旧客户端遇到未决结果时收到 `binding_unknown`。
+
+创建回包丢失时用 `binding_status` 读回原 ID 和确认状态。明确失败返回 `binding_failed`，清理失败保留 `rollback_failed`。手机仅保留按账号和通道隔离的请求编号、分页位置和过期时间。每次轮查最多五条，已确认或明确失败后清除，不自动跳转。状态未知或已过期时提示用户核对列表。
 
 两端等待连接器超时后自动重发一次原始添加请求。仍不确定时按原 ID 核对在线状态，允许用户在当前流程内再尝试一次。若原始凭据不可用，仅复查状态。未确认前不自动配置中转、打开会话、删除或重建。
 
@@ -50,7 +52,7 @@ Kilo、MiMo、Goose、Vibe、ZCode、OpenClaude、Continue 和 Aider 可由主�
 
 ## Verification
 
-`TestConnectorAdminProvisioningAtomicity` 覆盖创建与补偿故障。`TestConnectorAdminLostResponseLookup` 覆盖丢失回执、版本兼容和查询隔离。Flutter 的 `connector_admin_client_test.dart` 和 `connector_binding_test.dart` 覆盖原 ID 复查和重试。
+`TestConnectorAdminProvisioningAtomicity` 覆盖创建与补偿故障。`TestCLIProfileGroups` 和 `TestCLIProfilePolicyTransitions` 覆盖转群及授权边界。`TestConnectorAdminBindingProof`、`TestConnectorAdminBindingRejectionReplay` 和 `TestConnectorAdminLostResponseLookup` 覆盖丢失回执、版本兼容和查询隔离。Flutter 的 `connector_admin_client_test.dart` 和 `connector_binding_test.dart` 覆盖原 ID 复查和重试。
 
 `backend/internal/ws/handler/agent_connector_admin_test.go` 覆盖部署开关、明确拒绝和回执丢失。Flutter 的 `connector_binding_test.dart` 和 `remote_agent_install_sheet_test.dart` 覆盖端口发现、本机补偿与升级提示。
 

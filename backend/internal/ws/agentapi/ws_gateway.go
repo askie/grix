@@ -275,7 +275,7 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var agentProfile model.Agent
-	if err := store.DB.Select("agent_name", "introduction", "system_prompt").First(&agentProfile, agentID).Error; err != nil {
+	if err := store.DB.Select("agent_name", "introduction", "system_prompt", "agent_client_type").First(&agentProfile, agentID).Error; err != nil {
 		logger.L.Errorf("agent api auth profile load failed: agent_id=%d err=%v", agentID, err)
 		sendPacketDirect(wsConn, protocol.Packet{
 			Cmd: "auth_ack",
@@ -352,6 +352,18 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
+	resolvedClientType := clientType
+	if resolvedClientType == "" {
+		resolvedClientType = model.NormalizeAgentClientType(authPayload.HostType)
+	}
+	if isPrimary {
+		if err := service.CheckAgentClientTransition(agentID, agentProfile.AgentClientType, resolvedClientType); err != nil {
+			sendPacketDirect(wsConn, protocol.Packet{Cmd: "auth_ack", Seq: firstPacket.Seq, Payload: marshalPayload(AuthAckPayload{
+				Code: 10003, Msg: "client type change requires revoking shares or leaving groups",
+			})})
+			return
+		}
+	}
 	// 先把连接同步登记进 manager,让 IsAgentChannelAvailable 立刻可见;
 	// 必须放在 auth_ack 之前,否则客户端拿到 ack 就发 delegate_start,server 端还没看到
 	// 这条连接,会被判 agent_api_channel_unavailable(CI 2 核机调度慢时偶发)。
@@ -382,21 +394,19 @@ func (m *Manager) ServeWS(w http.ResponseWriter, r *http.Request) {
 	// authenticated early-return path before the replay goroutine is spawned.
 	defer finishBootstrap()
 	defer m.unregister(conn)
-	resolvedClientType := clientType
-	if resolvedClientType == "" {
-		resolvedClientType = model.NormalizeAgentClientType(authPayload.HostType)
-	}
-	if err := m.persistAgentClientType(agentID, resolvedClientType); err != nil {
-		logger.L.Errorf("agent api client_type persist failed: agent_id=%d client_type=%s err=%v", agentID, resolvedClientType, err)
-		sendPacketDirect(wsConn, protocol.Packet{
-			Cmd: "auth_ack",
-			Seq: firstPacket.Seq,
-			Payload: marshalPayload(AuthAckPayload{
-				Code: 10001,
-				Msg:  "auth failed",
-			}),
-		})
-		return
+	if isPrimary {
+		if err := service.PersistAgentClientType(agentID, resolvedClientType); err != nil {
+			logger.L.Errorf("agent api client_type persist failed: agent_id=%d client_type=%s err=%v", agentID, resolvedClientType, err)
+			sendPacketDirect(wsConn, protocol.Packet{
+				Cmd: "auth_ack",
+				Seq: firstPacket.Seq,
+				Payload: marshalPayload(AuthAckPayload{
+					Code: 10001,
+					Msg:  "auth failed",
+				}),
+			})
+			return
+		}
 	}
 	if err := m.persistAgentHostMeta(agentID, authPayload.HostMeta); err != nil {
 		logger.L.Errorf("agent api host_meta persist failed: agent_id=%d err=%v", agentID, err)
@@ -759,16 +769,6 @@ func agentShareActive(agentID, sharedTo int64) (bool, error) {
 	return u.Status == model.UserStatusActive, nil
 }
 
-func (m *Manager) persistAgentClientType(agentID int64, clientType string) error {
-	normalized := model.NormalizeAgentClientType(clientType)
-	if normalized == "" {
-		return nil
-	}
-	return store.DB.Model(&model.Agent{}).
-		Where("id = ?", agentID).
-		Update("agent_client_type", normalized).Error
-}
-
 func (m *Manager) persistAgentHostMeta(agentID int64, rawHostMeta json.RawMessage) error {
 	if len(rawHostMeta) == 0 {
 		return nil
@@ -927,7 +927,8 @@ func (m *Manager) replayPending(conn *agentConn) {
 
 	// 主连接建立时，若该 agent 有被共享者则下发列表，connector 据此为各被共享者建独立连接。
 	if conn.isPrimary {
-		m.sendShareSet(conn, conn.agentID, false)
+		_, privateOnly := model.LookupCLIProfile(conn.clientType)
+		m.sendShareSet(conn, conn.agentID, privateOnly)
 	}
 }
 

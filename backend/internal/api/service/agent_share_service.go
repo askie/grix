@@ -16,13 +16,14 @@ import (
 	"github.com/askie/grix/backend/internal/store"
 	"github.com/askie/grix/backend/internal/ws/protocol"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // agentShareGateKey 与前端、admin 内置目录保持一致。
 const agentShareGateKey = "agent_share"
 
 // userHasAgentShareGate 校验「Agent 共享」feature gate 是否对该用户开启。
-// 后端最终把关:即便绕过前端按钮直调 API(curl/老版/其他客户端),没开 gate 也无法创建/撤销共享。
+// 后端最终把关:即便绕过前端按钮直调 API(curl/老版/其他客户端),没开 gate 也无法创建共享，主人仍可撤销。
 // 兜底:gate 评估失败时按「关闭」处理(fail-closed,符合"默认关"语义)。
 func userHasAgentShareGate(userID int64) bool {
 	if userID <= 0 {
@@ -217,49 +218,36 @@ func AgentShareCreate(ownerID, agentID, sharedTo int64) *errcode.ErrCode {
 		}
 		return &errcode.ErrInternal
 	}
-	exists, err := hasActiveAgentShare(agentID, sharedTo)
-	if err != nil {
-		return &errcode.ErrInternal
-	}
-	if exists {
-		return nil
-	}
-	now := time.Now()
-	// 优先复活已撤销的老行，避免「共享→撤销→再共享」反复留下 status=2 孤儿行污染表。
-	// (agent_id, shared_to) 的 status=1 partial unique index 已保证活跃行唯一；
-	// status=2 行可能有多条历史孤儿，取最新一条复活即可，其余无害留底。
-	var stale model.AgentShare
-	staleErr := store.DB.
-		Where("agent_id = ? AND shared_to = ? AND status = ?", agentID, sharedTo, model.AgentShareStatusRevoked).
-		Order("id DESC").
-		First(&stale).Error
-	if staleErr == nil {
-		if err := store.DB.Model(&model.AgentShare{}).
-			Where("id = ?", stale.ID).
-			Updates(map[string]interface{}{
-				"status":     model.AgentShareStatusActive,
-				"owner_id":   ownerID,
-				"expires_at": nil,
-				"updated_at": now,
-			}).Error; err != nil {
-			return &errcode.ErrInternal
+	privateOnlyErr := errors.New("owner-only agent")
+	// Recheck after acquiring the same row lock used by type changes.
+	err := store.DB.Transaction(func(tx *gorm.DB) error {
+		var locked model.Agent
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "agent_client_type").Where("owner_id = ? AND status = ?", ownerID, model.AgentStatusActive).First(&locked, agentID).Error; err != nil {
+			return err
 		}
-		notifyAgentShareChanged(agentID)
-		return nil
+		if _, private := model.LookupCLIProfile(locked.AgentClientType); private {
+			return privateOnlyErr
+		}
+		now := time.Now()
+		// Prefer the current row (including expired grants), then revive the most recent revoked one.
+		var previous model.AgentShare
+		err := tx.Where("agent_id = ? AND shared_to = ? AND status IN ?", agentID, sharedTo, []int16{model.AgentShareStatusActive, model.AgentShareStatusRevoked}).
+			Order("status ASC, id DESC").First(&previous).Error
+		if err == nil {
+			if previous.Status == model.AgentShareStatusActive && (previous.ExpiresAt == nil || previous.ExpiresAt.After(now)) {
+				return nil
+			}
+			return tx.Model(&previous).Updates(map[string]any{"status": model.AgentShareStatusActive, "owner_id": ownerID, "expires_at": nil, "updated_at": now}).Error
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Create(&model.AgentShare{ID: snowflake.GenID(), AgentID: agentID, OwnerID: ownerID, SharedTo: sharedTo, Status: model.AgentShareStatusActive, CreatedAt: now, UpdatedAt: now}).Error
+	})
+	if errors.Is(err, privateOnlyErr) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return &errcode.ErrAgentForbidden
 	}
-	if !errors.Is(staleErr, gorm.ErrRecordNotFound) {
-		return &errcode.ErrInternal
-	}
-	share := model.AgentShare{
-		ID:        snowflake.GenID(),
-		AgentID:   agentID,
-		OwnerID:   ownerID,
-		SharedTo:  sharedTo,
-		Status:    model.AgentShareStatusActive,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	if err := store.DB.Create(&share).Error; err != nil {
+	if err != nil {
 		return &errcode.ErrInternal
 	}
 	notifyAgentShareChanged(agentID)

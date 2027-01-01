@@ -1854,7 +1854,16 @@ class GrixConnectorService extends GetxService {
           data: config,
           options: Options(receiveTimeout: const Duration(seconds: 60)),
         );
-        if (resp.statusCode == 201) {
+        final ack = resp.data;
+        if (resp.statusCode == 201 &&
+            ack is Map &&
+            ack['ok'] == true &&
+            (!ack.containsKey('binding_pending') ||
+                ack['binding_pending'] == false) &&
+            (!ack.containsKey('started') || ack['started'] == true) &&
+            (!ack.containsKey('agent_id') ||
+                ack['agent_id']?.toString() == id) &&
+            (!ack.containsKey('name') || ack['name'] == name)) {
           lastError.value = '';
           return true;
         }

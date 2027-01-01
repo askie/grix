@@ -61,6 +61,14 @@ func SessionConvertToGroup(userID int64, sessionID, groupName string) (*SessionC
 			return ErrSessionInvalidType
 		}
 
+		var agents []model.SessionMember
+		if err := tx.Select("member_id", "member_type").Where("session_id = ? AND member_type = 2", sid).Find(&agents).Error; err != nil {
+			return err
+		}
+		if err := lockGroupAgents(tx, agents); err != nil {
+			return err
+		}
+
 		// 用 map 更新以便把 direct_key 置为 NULL（struct 更新会跳过零值）。
 		if err := tx.Model(&model.Session{}).
 			Where("session_id = ?", sid).
