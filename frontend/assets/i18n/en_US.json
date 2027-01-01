@@ -220,6 +220,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider workspace location is available.",
   "chat_message_card_agent_status_text_stopped_path": "@provider session stopped for @path.",
   "chat_message_card_agent_status_text_stopped": "@provider session stopped.",
+  "chat_message_card_agent_status_text_restart_starting": "@provider previous worker exited. The replacement is starting.",
   "chat_message_card_agent_status_text_restarted_path": "@provider session restarted for @path.",
   "chat_message_card_agent_status_text_restarted": "@provider session restarted.",
   "chat_message_card_agent_status_text_status_ok": "@provider session status is available.",

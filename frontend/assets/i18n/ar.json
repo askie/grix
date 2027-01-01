@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "معلومات مساحة عمل @provider متاحة.",
   "chat_message_card_agent_status_text_stopped_path": "تم إيقاف جلسة @provider (@path).",
   "chat_message_card_agent_status_text_stopped": "تم إيقاف جلسة @provider.",
+  "chat_message_card_agent_status_text_restart_starting": "انتهت عملية @provider السابقة. جارٍ بدء العملية الجديدة.",
   "chat_message_card_agent_status_text_restarted_path": "تمت إعادة تشغيل جلسة @provider (@path).",
   "chat_message_card_agent_status_text_restarted": "تمت إعادة تشغيل جلسة @provider.",
   "chat_message_card_agent_status_text_status_ok": "حالة جلسة @provider متاحة.",

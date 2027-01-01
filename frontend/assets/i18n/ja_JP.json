@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider ワークスペース情報を取得しました。",
   "chat_message_card_agent_status_text_stopped_path": "@provider セッションを停止しました（@path）。",
   "chat_message_card_agent_status_text_stopped": "@provider セッションを停止しました。",
+  "chat_message_card_agent_status_text_restart_starting": "@provider の前のプロセスは終了しました。新しいプロセスを起動しています。",
   "chat_message_card_agent_status_text_restarted_path": "@provider セッションを再起動しました（@path）。",
   "chat_message_card_agent_status_text_restarted": "@provider セッションを再起動しました。",
   "chat_message_card_agent_status_text_status_ok": "@provider セッションの状態を取得しました。",

@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider-Arbeitsbereichsinfo ist verfügbar.",
   "chat_message_card_agent_status_text_stopped_path": "@provider-Sitzung gestoppt (@path).",
   "chat_message_card_agent_status_text_stopped": "@provider-Sitzung gestoppt.",
+  "chat_message_card_agent_status_text_restart_starting": "Der vorherige @provider-Prozess wurde beendet. Der neue Prozess startet.",
   "chat_message_card_agent_status_text_restarted_path": "@provider-Sitzung neu gestartet (@path).",
   "chat_message_card_agent_status_text_restarted": "@provider-Sitzung neu gestartet.",
   "chat_message_card_agent_status_text_status_ok": "@provider-Sitzungsstatus ist verfügbar.",

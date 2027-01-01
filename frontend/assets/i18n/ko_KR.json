@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider 작업 공간 정보를 가져왔습니다.",
   "chat_message_card_agent_status_text_stopped_path": "@provider 세션이 중지되었습니다(@path).",
   "chat_message_card_agent_status_text_stopped": "@provider 세션이 중지되었습니다.",
+  "chat_message_card_agent_status_text_restart_starting": "@provider 이전 프로세스가 종료되었습니다. 새 프로세스를 시작하는 중입니다.",
   "chat_message_card_agent_status_text_restarted_path": "@provider 세션이 재시작되었습니다(@path).",
   "chat_message_card_agent_status_text_restarted": "@provider 세션이 재시작되었습니다.",
   "chat_message_card_agent_status_text_status_ok": "@provider 세션 상태를 가져왔습니다.",

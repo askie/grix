@@ -33,6 +33,12 @@ void main() {
         'Claude 会话已停止（/a/b）。',
       );
       expect(
+        ChatAgentCardTextLocalizer.localize(
+          'Codex previous worker exited. The replacement is starting.',
+        ),
+        'Codex 旧进程已退出，新进程正在启动。',
+      );
+      expect(
         ChatAgentCardTextLocalizer.localize('Codex session restarted.'),
         'Codex 会话已重启。',
       );
@@ -161,6 +167,10 @@ void main() {
       expect(
         ChatAgentCardTextLocalizer.localize('会话已过期，请新建会话后继续对话。'),
         'This session has expired. Start a new chat to continue.',
+      );
+      expect(
+        ChatAgentCardTextLocalizer.localize('Codex 旧进程已退出，新进程正在启动。'),
+        'Codex previous worker exited. The replacement is starting.',
       );
       expect(
         ChatAgentCardTextLocalizer.localize('Claude 会话操作超时。'),

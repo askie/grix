@@ -2070,7 +2070,9 @@ func TestHandleLocalActionResult_SessionControlRestartStopAppendMessage(t *testi
 		status       string
 		wantVerb     string
 		wantCardStat string
+		workerStatus string
 	}{
+		{name: "slow replacement", verb: "restart", outcome: "restarted", status: "ok", workerStatus: "starting", wantVerb: "restart", wantCardStat: "success"},
 		{name: "restart ok", verb: "restart", outcome: "restarted", status: "ok", wantVerb: "restart", wantCardStat: "success"},
 		{name: "stop ok", verb: "stop", outcome: "stopped", status: "ok", wantVerb: "stop", wantCardStat: "success"},
 		{name: "restart failed", verb: "restart", status: "failed", wantVerb: "restart", wantCardStat: "error"},
@@ -2131,8 +2133,8 @@ func TestHandleLocalActionResult_SessionControlRestartStopAppendMessage(t *testi
 			if tc.outcome != "" {
 				result["outcome"] = tc.outcome
 				result["binding"] = map[string]any{
-					"cwd":           "/workspace/demo",
-					"worker_status": "ready",
+					"cwd":          "/workspace/demo",
+					"workerStatus": firstNonEmpty(tc.workerStatus, "ready"),
 				}
 			}
 			payload := protocol.LocalActionResultPayload{
@@ -2160,6 +2162,9 @@ func TestHandleLocalActionResult_SessionControlRestartStopAppendMessage(t *testi
 			}
 			if got := cardPayload["status"]; got != tc.wantCardStat {
 				t.Fatalf("payload status=%q want=%q", got, tc.wantCardStat)
+			}
+			if got := strings.Contains(cardPayload["summary"], "正在启动"); got != (tc.workerStatus == "starting") {
+				t.Fatalf("unexpected restart summary: %v", cardPayload["summary"])
 			}
 			if kept := loadBindingCardMsgID(context.Background(), conn.agentID, sessionID); kept != bindingCardMsgID {
 				t.Fatalf("binding card msg_id=%d want=%d", kept, bindingCardMsgID)

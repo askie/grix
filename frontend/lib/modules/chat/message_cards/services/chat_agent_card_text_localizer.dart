@@ -157,6 +157,13 @@ class ChatAgentCardTextLocalizer {
       <String>['provider'],
     ),
     _TemplatePattern(
+      RegExp(
+        r'^(.+?) (?:previous worker exited\. The replacement is starting\.|旧进程已退出，新进程正在启动。)$',
+      ),
+      'chat_message_card_agent_status_text_restart_starting',
+      <String>['provider'],
+    ),
+    _TemplatePattern(
       RegExp(r'^(.+?) session restarted for (.+)\.$'),
       'chat_message_card_agent_status_text_restarted_path',
       <String>['provider', 'path'],

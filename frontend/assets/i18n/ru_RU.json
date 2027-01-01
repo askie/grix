@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "Информация о рабочем пространстве @provider доступна.",
   "chat_message_card_agent_status_text_stopped_path": "Сессия @provider остановлена (@path).",
   "chat_message_card_agent_status_text_stopped": "Сессия @provider остановлена.",
+  "chat_message_card_agent_status_text_restart_starting": "Предыдущий процесс @provider завершён. Запускается новый процесс.",
   "chat_message_card_agent_status_text_restarted_path": "Сессия @provider перезапущена (@path).",
   "chat_message_card_agent_status_text_restarted": "Сессия @provider перезапущена.",
   "chat_message_card_agent_status_text_status_ok": "Статус сессии @provider доступен.",

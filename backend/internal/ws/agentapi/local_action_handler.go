@@ -742,6 +742,8 @@ func buildSessionControlResultReply(pending *pendingLocalAction, payload protoco
 			if execData := result["data"]; execData != nil {
 				cardPayload["detail_text"] = fmt.Sprintf("%v", execData)
 			}
+		} else if outcome == "restarted" && workerStatus == "starting" {
+			cardPayload["summary"] = tooli18n.Tf(lang, "restart_starting", config.providerName)
 		} else {
 			cardPayload["summary"] = sessionControlSuccessSummary(lang, config.providerName, verb, outcome, cwd)
 			// 绑定/开关会话的成功卡只保留一句结论；

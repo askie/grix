@@ -210,7 +210,10 @@ void main() {
     Get.reset();
   });
 
-  Future<void> pumpChatWithProfileToolbar(WidgetTester tester) async {
+  Future<void> pumpChatWithToolbar(
+    WidgetTester tester, {
+    AgentToolbarItemModel? item,
+  }) async {
     final imService = Get.find<ImService>();
     imService.sessions.assignAll([
       SessionModel(
@@ -230,7 +233,7 @@ void main() {
       revision: 1,
       visible: true,
       updatedAt: 1,
-      items: [_profileItem()],
+      items: [item ?? _profileItem()],
     );
     imService.setCurrentSessionForTest(sessionId);
 
@@ -313,8 +316,69 @@ void main() {
     return null;
   }
 
+  for (final change in [
+    'unchanged',
+    'running',
+    'rebound',
+    'loading',
+    'disabled',
+  ]) {
+    testWidgets('压缩确认时重新核对当前会话和工具栏 $change', (tester) async {
+      final item = AgentToolbarItemModel.fromJson({
+        'item_id': 'compact',
+        'group_id': 'context',
+        'kind': 'progress',
+        'action_id': 'compact_context',
+        'local_action': 'thread_compact',
+        'center_text': '75',
+        'percent': 75,
+        'confirm_title': '确认压缩',
+        'confirm_text': '继续压缩会话？',
+      });
+      await pumpChatWithToolbar(tester, item: item);
+      await tester.tap(find.text('75'));
+      await settle(tester);
+      expect(find.text('确认压缩'), findsOneWidget);
+      final im = Get.find<ImService>();
+      if (change == 'running') {
+        im.agentOutputStates[sessionId] = {
+          'run_id': 'new-run',
+          'session_id': sessionId,
+          'state': 'streaming',
+          'can_stop': true,
+        };
+      } else if (change != 'unchanged') {
+        final original = im.agentToolbars[sessionId]!;
+        im.agentToolbars[sessionId] = AgentToolbarModel(
+          sessionId: sessionId,
+          agentId: original.agentId,
+          toolbarId: change == 'rebound' ? 'new-binding' : original.toolbarId,
+          revision: 2,
+          visible: true,
+          updatedAt: 2,
+          items: [
+            item.copyWith(
+              loading: change == 'loading',
+              disabled: change == 'disabled',
+            ),
+          ],
+        );
+      }
+      await tester.tap(find.text('common_confirm'.tr));
+      await settle(tester);
+      expect(
+        latestToolbarActionPayload()?['action_id'],
+        change == 'unchanged' ? 'compact_context' : null,
+      );
+      im.onClose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 40));
+      await tester.pump();
+    });
+  }
+
   testWidgets('默认 web profile 在工具栏 chip 上显示名称', (WidgetTester tester) async {
-    await pumpChatWithProfileToolbar(tester);
+    await pumpChatWithToolbar(tester);
 
     expect(find.text('web（插件托管）'), findsOneWidget);
 
@@ -325,7 +389,7 @@ void main() {
   });
 
   testWidgets('普通选项直发 select_profile，不弹输入框', (WidgetTester tester) async {
-    await pumpChatWithProfileToolbar(tester);
+    await pumpChatWithToolbar(tester);
 
     await openProfileMenu(tester);
     await tester.tap(find.widgetWithText(PopupMenuItem<String>, 'team'));
@@ -349,7 +413,7 @@ void main() {
   testWidgets('__create__ 伪选项弹输入框，确认后以 create_profile 发回输入的名字', (
     WidgetTester tester,
   ) async {
-    await pumpChatWithProfileToolbar(tester);
+    await pumpChatWithToolbar(tester);
 
     await openProfileMenu(tester);
     await tester.tap(
@@ -384,7 +448,7 @@ void main() {
   });
 
   testWidgets('__create__ 对话框取消不发送任何 action', (WidgetTester tester) async {
-    await pumpChatWithProfileToolbar(tester);
+    await pumpChatWithToolbar(tester);
 
     await openProfileMenu(tester);
     await tester.tap(

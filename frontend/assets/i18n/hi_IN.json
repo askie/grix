@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider वर्कस्पेस जानकारी उपलब्ध है।",
   "chat_message_card_agent_status_text_stopped_path": "@provider सत्र रोका गया (@path)।",
   "chat_message_card_agent_status_text_stopped": "@provider सत्र रोका गया।",
+  "chat_message_card_agent_status_text_restart_starting": "@provider की पिछली प्रक्रिया समाप्त हो गई है। नई प्रक्रिया शुरू हो रही है।",
   "chat_message_card_agent_status_text_restarted_path": "@provider सत्र पुनः प्रारंभ हुआ (@path)।",
   "chat_message_card_agent_status_text_restarted": "@provider सत्र पुनः प्रारंभ हुआ।",
   "chat_message_card_agent_status_text_status_ok": "@provider सत्र की स्थिति उपलब्ध है।",

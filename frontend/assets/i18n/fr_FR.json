@@ -219,6 +219,7 @@
   "chat_message_card_agent_status_text_where_ok": "Les informations de l'espace de travail @provider sont disponibles.",
   "chat_message_card_agent_status_text_stopped_path": "Session @provider arrêtée (@path).",
   "chat_message_card_agent_status_text_stopped": "Session @provider arrêtée.",
+  "chat_message_card_agent_status_text_restart_starting": "Le processus précédent de @provider est terminé. Le nouveau processus démarre.",
   "chat_message_card_agent_status_text_restarted_path": "Session @provider redémarrée (@path).",
   "chat_message_card_agent_status_text_restarted": "Session @provider redémarrée.",
   "chat_message_card_agent_status_text_status_ok": "L'état de la session @provider est disponible.",

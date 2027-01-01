@@ -220,6 +220,7 @@
   "chat_message_card_agent_status_text_where_ok": "@provider 工作目录信息已就绪。",
   "chat_message_card_agent_status_text_stopped_path": "@provider 会话已停止（@path）。",
   "chat_message_card_agent_status_text_stopped": "@provider 会话已停止。",
+  "chat_message_card_agent_status_text_restart_starting": "@provider 旧进程已退出，新进程正在启动。",
   "chat_message_card_agent_status_text_restarted_path": "@provider 会话已重启（@path）。",
   "chat_message_card_agent_status_text_restarted": "@provider 会话已重启。",
   "chat_message_card_agent_status_text_status_ok": "@provider 会话状态已就绪。",
