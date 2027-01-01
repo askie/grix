@@ -319,6 +319,7 @@ void main() {
   for (final change in [
     'unchanged',
     'running',
+    'session-switch',
     'rebound',
     'loading',
     'disabled',
@@ -340,7 +341,9 @@ void main() {
       await settle(tester);
       expect(find.text('确认压缩'), findsOneWidget);
       final im = Get.find<ImService>();
-      if (change == 'running') {
+      if (change == 'session-switch') {
+        Get.find<ChatController>().sessionId = 'another-session';
+      } else if (change == 'running') {
         im.agentOutputStates[sessionId] = {
           'run_id': 'new-run',
           'session_id': sessionId,
